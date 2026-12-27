@@ -8,6 +8,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -396,12 +397,26 @@ bool parse_hal(const XmlNode& node, bool matrix,
     return false;
   }
 
+  for (const auto& item : node.children) {
+    if (item.name != "name" && item.name != "version" &&
+        item.name != "interface" && item.name != "transport") {
+      error = "Unsupported HAL child element: " + item.name;
+      return false;
+    }
+  }
+
   const auto interface_nodes = children(node, "interface");
   if (interface_nodes.size() > limits.maximum_interfaces_per_hal) {
     error = "HAL interface count exceeds configured limit";
     return false;
   }
   for (const XmlNode* interface_node : interface_nodes) {
+    for (const auto& item : interface_node->children) {
+      if (item.name != "name" && item.name != "instance") {
+        error = "Unsupported HAL interface element: " + item.name;
+        return false;
+      }
+    }
     VintfInterfaceInstance interface;
     if (!scalar(*interface_node, "name", interface.name, true, error))
       return false;
@@ -446,6 +461,16 @@ bool parse_root(const XmlNode& root, std::string_view expected_name,
   const auto version = root.attributes.find("version");
   if (version == root.attributes.end() || version->second.empty()) {
     error = "VINTF root meta-version is missing";
+    return false;
+  }
+  const auto dot = version->second.find('.');
+  unsigned int major = 0;
+  unsigned int minor = 0;
+  if (dot == std::string::npos ||
+      !parse_unsigned(std::string_view(version->second).substr(0, dot), major) ||
+      !parse_unsigned(std::string_view(version->second).substr(dot + 1), minor) ||
+      major == 0U) {
+    error = "VINTF root meta-version is malformed";
     return false;
   }
   return true;
