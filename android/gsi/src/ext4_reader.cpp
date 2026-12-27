@@ -679,14 +679,6 @@ Ext4DirectoryResult Ext4Reader::read_directory(std::uint32_t inode) const {
       continue;
     }
     while (cursor < parse_end) {
-    // Linux ext4 treats logical block zero of an indexed directory as the
-    // dx root, not as a normal directory-entry leaf. Its ".." dirent spans
-    // the block and the dx root payload occupies that record's slack area.
-    // Skip the complete root block before scanning leaf dirents.
-    if (indexed_directory && cursor == 0) {
-      cursor += std::min<std::size_t>(info_.block_size, data.bytes.size());
-      continue;
-    }
     const std::size_t block_remaining = parse_end - cursor;
     if (block_remaining < 8) {
       cursor += block_remaining;
