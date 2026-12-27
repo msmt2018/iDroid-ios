@@ -532,6 +532,20 @@ VintfFrameworkMatrixParseResult VintfModelParser::parse_framework_matrix(
     VintfHalDeclaration declaration;
     if (!parse_hal(*node, true, limits_, declaration, result.error))
       return result;
+    if (declaration.format == "aidl") {
+      const auto meta = root.attributes.find("version");
+      unsigned int meta_major = 0;
+      const auto dot = meta == root.attributes.end()
+                           ? std::string::npos
+                           : meta->second.find('.');
+      if (meta == root.attributes.end() || dot == std::string::npos ||
+          !parse_unsigned(std::string_view(meta->second).substr(0, dot),
+                          meta_major) ||
+          meta_major < 2U) {
+        result.error = "AIDL HAL requires VINTF matrix meta-version 2.0 or newer";
+        return result;
+      }
+    }
     result.matrix.hals.push_back(VintfFrameworkRequirement{
         std::move(declaration.name), std::move(declaration.format),
         std::move(declaration.versions), std::move(declaration.interfaces),
