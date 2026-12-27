@@ -169,19 +169,22 @@ their logical blocks (without performing hash-based lookup). `Ext4MetadataSource
 an ext4 image.
 
 The reader verifies ext4 `metadata_csum` CRC32C for the superblock,
-group descriptors, Linux-created inode records, and linear directory leaf
-blocks. It supports both UUID-derived checksum seeds and the
-`INCOMPAT_CSUM_SEED` superblock seed. Directory checksum tails are validated
-before directory entries are exposed. The checksum implementation follows the
-Linux raw CRC32C state convention and fails closed on a mismatch or unsupported
-checksum type.
+group descriptors, Linux-created inode records, linear directory leaf blocks,
+HTree root/interior index blocks, and external extent-tree blocks. It supports
+both UUID-derived checksum seeds and the `INCOMPAT_CSUM_SEED` superblock seed.
+Directory, HTree, and extent checksum tails are validated before metadata is
+used. Extent and HTree checksums use the inode checksum seed (filesystem seed,
+inode number, and inode generation); HTree checksums cover the active index
+entries and reserved checksum-tail word, while extent-tree checksums cover the
+extent block excluding its trailing checksum word. The implementation follows
+the Linux raw CRC32C state convention and fails closed on malformed tails,
+unsupported checksum type, or checksum mismatch.
 
-The current checksummed-image subset deliberately rejects indexed directories
-under `metadata_csum` (dx root/node checksum support is not implemented) and
-external extent-tree blocks under `metadata_csum` (extent-block checksums are
-not implemented). Non-checksummed images can still use the existing htree
-sequential enumeration and external extent-tree reader. Bitmap checksums are
-not read or verified because this reader does not consume allocation bitmaps.
+HTree directories are enumerated by bounded sequential block scanning rather
+than hash-based lookup. Root and interior index blocks are checksum-verified
+and skipped as directory-entry sources; leaf blocks are verified using their
+ordinary directory checksum tails. Bitmap checksums are not read or verified
+because this reader does not consume allocation bitmaps.
 It also rejects images requiring journal recovery, legacy GDT checksums,
 meta_bg descriptor placement, bigalloc, inline data, encryption, fs-verity,
 orphan-file recovery, MMP, and unknown incompatible or read-only-compatible
