@@ -134,6 +134,14 @@ lookup. `ErofsMetadataSource` adapts the reader to `GsiMetadataSource`, so
 `GsiImageAnalyzer` can inspect build properties and framework VINTF files
 directly from an opened EROFS image.
 
+The reader bounds every inode, xattr, flat-data, and inline-tail access
+against the filesystem size declared by the superblock, not merely the
+containing source length (which may include trailing partition/container
+bytes). Inline tails must remain within their metadata block. Their physical
+offset is captured during inode decoding so reads do not re-fetch and
+re-interpret inode metadata. The metadata adapter handles zero-length files
+without constructing a string from an empty vector's data pointer.
+
 The reader fails closed on incompatible superblock features, extended
 superblock slots, compressed superblocks, non-core directory block sizing,
 compressed/chunk-based inode layouts, invalid offsets, unsafe path components,
