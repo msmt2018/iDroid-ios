@@ -168,15 +168,24 @@ their logical blocks (without performing hash-based lookup). `Ext4MetadataSource
 `GsiImageAnalyzer` against build properties and VINTF metadata stored inside
 an ext4 image.
 
-The reader deliberately rejects images requiring journal recovery, metadata
-or GDT checksums, meta_bg descriptor placement, bigalloc, inline data,
-encryption, fs-verity, orphan-file recovery, MMP, and unknown incompatible or
-read-only-compatible features. It requires extent-based inode mapping and
-does not follow symlinks. Htree root and interior blocks are skipped using
-their ordinary directory-record framing; leaf blocks are enumerated by a
-bounded sequential scan. This supports enumeration without implementing the
-ext4 name-hash algorithm or indexed lookup. Metadata-checksum-enabled images
-are still rejected; checksum verification remains a separate required task.
+The reader verifies ext4 `metadata_csum` CRC32C for the superblock,
+group descriptors, Linux-created inode records, and linear directory leaf
+blocks. It supports both UUID-derived checksum seeds and the
+`INCOMPAT_CSUM_SEED` superblock seed. Directory checksum tails are validated
+before directory entries are exposed. The checksum implementation follows the
+Linux raw CRC32C state convention and fails closed on a mismatch or unsupported
+checksum type.
+
+The current checksummed-image subset deliberately rejects indexed directories
+under `metadata_csum` (dx root/node checksum support is not implemented) and
+external extent-tree blocks under `metadata_csum` (extent-block checksums are
+not implemented). Non-checksummed images can still use the existing htree
+sequential enumeration and external extent-tree reader. Bitmap checksums are
+not read or verified because this reader does not consume allocation bitmaps.
+It also rejects images requiring journal recovery, legacy GDT checksums,
+meta_bg descriptor placement, bigalloc, inline data, encryption, fs-verity,
+orphan-file recovery, MMP, and unknown incompatible or read-only-compatible
+features. It requires extent-based inode mapping and does not follow symlinks.
 The reader does not mount or modify the image.
 
 The ext4 layout is based on the Linux kernel ext4 on-disk documentation and
