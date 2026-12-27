@@ -48,3 +48,26 @@ CMake requires zlib. The parser intentionally does not implement ZIP64, OTA
 payload extraction, archive-wide extraction, or arbitrary member materializing.
 Extracted bytes still require sparse-image, filesystem, build-property, VINTF,
 APEX, ABI, and cryptographic provenance validation before a guest can boot.
+
+## Evidence-based Android metadata analysis
+
+`GsiImageAnalyzer` reads bounded build properties and framework VINTF XML
+through the read-only `GsiMetadataSource` interface. It extracts
+`ro.build.version.release`, `ro.build.version.sdk`, build fingerprint,
+ARM64 ABI declarations, Treble enablement, and framework VINTF manifest or
+compatibility-matrix evidence. The API level is parsed independently from the
+release string; it is never guessed from the Android marketing version.
+
+The analyzer rejects conflicting duplicate properties, malformed property
+records, oversized metadata, missing release/API evidence, non-ARM64 images,
+and missing or malformed framework VINTF metadata. VINTF input is screened
+against DTD and entity declarations before accepting its root element. The
+current lightweight XML check is an evidence gate, not a complete VINTF schema
+validator; a later VINTF parser must validate schema semantics and compatibility
+against the virtual device manifest.
+
+Treble plus framework VINTF evidence indicates GSI compatibility but does not
+cryptographically prove that an artifact is an official GSI. Distribution,
+image provenance, filesystem format, partition identity, and SHA-256 must be
+established by separate import and verification stages. Do not copy caller
+provided boolean claims into the validated descriptor.
