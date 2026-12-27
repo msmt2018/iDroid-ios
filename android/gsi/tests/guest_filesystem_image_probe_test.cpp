@@ -66,8 +66,8 @@ void test_detects_valid_ext4_superblock() {
 void test_detects_valid_erofs_superblock() {
   MemoryImage image(16U * 1024U * 1024U);
   image.put32(1024, 0xE0F5E1E2);
-  image.put32(1024 + 32, 4096);
-  image.put_text(1024 + 60, "guest-system");
+  image.put32(1024 + 36, 4096);
+  image.put_text(1024 + 64, "guest-system");
   image.put32(1024 + 12, 12);
   const auto result = GuestFilesystemImageProbe().inspect(image);
   assert(result.valid);
