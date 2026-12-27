@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "zerodroid/gsi/erofs_reader.h"
+#include "zerodroid/gsi/crc32c.h"
 
 #include <algorithm>
 #include <array>
@@ -118,6 +119,25 @@ ErofsOpenResult ErofsReader::open() {
     return info_;
   }
   const std::uint32_t block_size = 1U << block_bits;
+  const std::uint32_t compatible = u32(sb.data(), 0x08);
+  constexpr std::uint32_t kFeatureCompatSuperblockChecksum = 0x00000001U;
+  if ((compatible & kFeatureCompatSuperblockChecksum) != 0) {
+    std::vector<std::uint8_t> checksum_block(block_size);
+    if (!source_.read_at(kSuperOffset, checksum_block.data(),
+                         checksum_block.size(), info_.error)) {
+      if (info_.error.empty()) {
+        info_.error = "Unable to read EROFS superblock checksum block";
+      }
+      return info_;
+    }
+    const std::uint32_t expected = u32(checksum_block.data(), 4);
+    const std::uint32_t actual =
+        crc32c(0x5045B54AU, checksum_block.data() + 8, block_size - 8U);
+    if (actual != expected) {
+      info_.error = "EROFS superblock CRC32C checksum mismatch";
+      return info_;
+    }
+  }
   const std::uint32_t blocks = u32(sb.data(), 0x24);
   const std::uint32_t meta_block = u32(sb.data(), 0x28);
   const std::uint64_t root_nid = u16(sb.data(), 0x0E);
