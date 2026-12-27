@@ -60,11 +60,13 @@ release string; it is never guessed from the Android marketing version.
 
 The analyzer rejects conflicting duplicate properties, malformed property
 records, oversized metadata, missing release/API evidence, non-ARM64 images,
-and missing or malformed framework VINTF metadata. VINTF input is screened
-against DTD and entity declarations before accepting its root element. The
-current lightweight XML check is an evidence gate, not a complete VINTF schema
-validator; a later VINTF parser must validate schema semantics and compatibility
-against the virtual device manifest.
+and missing or malformed framework VINTF metadata. `VintfMetadataValidator`
+performs bounded structural XML validation: expected root, matching element
+nesting, duplicate attributes, quoted attribute values, entity references,
+comments, and document completeness. It rejects DTDs and non-predefined entities.
+This is not an Android VINTF XSD/schema or compatibility-semantic validator;
+those checks must be performed against the virtual device manifest before boot
+acceptance.
 
 Treble plus framework VINTF evidence indicates GSI compatibility but does not
 cryptographically prove that an artifact is an official GSI. Distribution,
