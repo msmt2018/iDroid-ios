@@ -152,8 +152,9 @@ or official-image provenance guarantee.
 `Ext4Reader` reads the primary ext4 superblock, group descriptor table,
 inode table records, extent trees, directory entries, and bounded regular-file
 contents through `GuestImageSource`. It supports extent-based files, 32-bit
-and 64-bit block addresses, flex_bg inode-table locations, directory
-enumeration, and absolute-path lookup. `Ext4MetadataSource` adapts it to
+and 64-bit block addresses, flex_bg inode-table locations, ordinary linear
+directories, and read-only enumeration of htree-indexed directories by scanning
+their logical blocks (without performing hash-based lookup). `Ext4MetadataSource` adapts it to
 `GsiMetadataSource`; the native test fixture exercises
 `GsiImageAnalyzer` against build properties and VINTF metadata stored inside
 an ext4 image.
@@ -162,11 +163,12 @@ The reader deliberately rejects images requiring journal recovery, metadata
 or GDT checksums, meta_bg descriptor placement, bigalloc, inline data,
 encryption, fs-verity, orphan-file recovery, MMP, and unknown incompatible or
 read-only-compatible features. It requires extent-based inode mapping and
-does not follow symlinks. Htree-indexed directories are rejected explicitly; ordinary ext4 directory
-records are decoded conservatively.
-This implementation does not verify ext4 metadata checksums and therefore
-refuses checksum-enabled images rather than treating unchecked metadata as
-trusted. It does not mount or modify the image.
+does not follow symlinks. Htree root and interior blocks are skipped using
+their ordinary directory-record framing; leaf blocks are enumerated by a
+bounded sequential scan. This supports enumeration without implementing the
+ext4 name-hash algorithm or indexed lookup. Metadata-checksum-enabled images
+are still rejected; checksum verification remains a separate required task.
+The reader does not mount or modify the image.
 
 The ext4 layout is based on the Linux kernel ext4 on-disk documentation and
 upstream `fs/ext4/ext4.h` / `fs/ext4/ext4_extents.h` structures. The reader is
