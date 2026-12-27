@@ -30,11 +30,6 @@ std::uint32_t read_u32(const std::uint8_t* data, std::size_t offset) {
          (static_cast<std::uint32_t>(data[offset + 3]) << 24U);
 }
 
-std::uint64_t read_u64(const std::uint8_t* data, std::size_t offset) {
-  return static_cast<std::uint64_t>(read_u32(data, offset)) |
-         (static_cast<std::uint64_t>(read_u32(data, offset + 4)) << 32U);
-}
-
 std::string read_volume_name(const std::uint8_t* data, std::size_t offset,
                              std::size_t length) {
   std::size_t end = 0;
@@ -96,8 +91,8 @@ GuestFilesystemInfo GuestFilesystemImageProbe::inspect(
       return failure("EROFS superblock has an invalid block-size exponent");
     }
     result.block_size = 1U << block_size_bits;
-    result.block_count = read_u32(superblock.data(), 32);
-    result.volume_name = read_volume_name(superblock.data(), 60, 16);
+    result.block_count = read_u32(superblock.data(), 36);
+    result.volume_name = read_volume_name(superblock.data(), 64, 16);
   } else {
     return failure("Image does not contain a recognized ext4 or EROFS superblock");
   }
