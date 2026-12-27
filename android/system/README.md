@@ -22,8 +22,13 @@ Android adapter will be implemented after the ARM64 guest-kernel and Android ini
 runtime can reach a real ready milestone. The coordinator does not mark an
 unimplemented Android backend as available.
 
-Transitions are serialized with a mutex. Backend methods must not call back into
-the coordinator. UI integrations must invoke transitions off the main/UI thread.
+Transitions are serialized with a dedicated transition mutex, while snapshot state
+uses a separate mutex. UI readers can observe phase changes while a backend is
+starting or stopping. A concurrent selection returns a busy result rather than
+waiting and unexpectedly starting a second transition. Backend methods must not
+call back into the coordinator. UI integrations must invoke transitions off the
+main/UI thread. Backend prepare() must be validation-only and must not acquire
+resources that require cleanup if the old backend cannot be quiesced.
 
 Build independently:
 
