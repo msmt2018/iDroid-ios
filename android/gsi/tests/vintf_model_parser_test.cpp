@@ -51,8 +51,8 @@ void test_parses_aidl_integer_version() {
 
 void test_aidl_requires_manifest_meta_version_two() {
   const std::string xml =
-      "<manifest version=\\"1.0\\" type=\\"device\\">"
-      "<hal format=\\"aidl\\"><name>android.hardware.foo</name>"
+      "<manifest version=\"1.0\" type=\"device\">"
+      "<hal format=\"aidl\"><name>android.hardware.foo</name>"
       "<version>1</version></hal></manifest>";
   const auto result = VintfModelParser().parse_device_manifest(xml);
   assert(!result.valid);
