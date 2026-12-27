@@ -19,6 +19,7 @@ constexpr std::uint16_t kUtf8Flag = 1U << 11U;
 constexpr std::uint16_t kEncryptedFlag = 1U;
 constexpr std::uint16_t kStrongEncryptionFlag = 1U << 6U;
 constexpr std::uint16_t kDataDescriptorFlag = 1U << 3U;
+constexpr std::uint16_t kDeflateOptionFlags = (1U << 1U) | (1U << 2U);
 constexpr std::size_t kEocdFixedSize = 22;
 constexpr std::size_t kCentralFixedSize = 46;
 constexpr std::size_t kLocalFixedSize = 30;
@@ -249,7 +250,9 @@ ZipArchiveParseResult ZipArchive::open(
       return {.error = ZipArchiveError{"Encrypted ZIP entries are unsupported",
                                        central_offset + cursor}};
     }
-    if ((flags & ~(kUtf8Flag | kDataDescriptorFlag)) != 0) {
+    const std::uint16_t allowed_flags = kUtf8Flag | kDataDescriptorFlag |
+      (method == 8 ? kDeflateOptionFlags : 0U);
+    if ((flags & ~allowed_flags) != 0) {
       return {.error = ZipArchiveError{"Unsupported ZIP general-purpose flags",
                                        central_offset + cursor}};
     }
