@@ -74,6 +74,7 @@ ErofsReader::ErofsReader(const GuestImageSource& source,
 ErofsOpenResult ErofsReader::open() {
   opened_ = false;
   info_ = {};
+  filesystem_size_ = 0;
   if (limits_.maximum_file_size == 0 ||
       limits_.maximum_directory_entries == 0 ||
       limits_.maximum_path_components == 0 ||
@@ -130,6 +131,7 @@ ErofsOpenResult ErofsReader::open() {
     info_.error = "EROFS declared block range exceeds the image";
     return info_;
   }
+  filesystem_size_ = filesystem_size;
   info_.block_size = block_size;
   info_.metadata_start_block = meta_block;
   info_.root_nid = root_nid;
@@ -157,7 +159,7 @@ std::optional<ErofsNode> ErofsReader::get_node(
   const std::uint64_t inode_offset =
       static_cast<std::uint64_t>(info_.metadata_start_block) *
           info_.block_size + nid * kCompactInodeSize;
-  if (!range_ok(inode_offset, kCompactInodeSize, source_.size())) {
+  if (!range_ok(inode_offset, kCompactInodeSize, filesystem_size_)) {
     error = "EROFS inode metadata is outside the image";
     return std::nullopt;
   }
@@ -179,7 +181,7 @@ std::optional<ErofsNode> ErofsReader::get_node(
   }
   const std::size_t inode_size =
       version == 0 ? kCompactInodeSize : kExtendedInodeSize;
-  if (!range_ok(inode_offset, inode_size, source_.size())) {
+  if (!range_ok(inode_offset, inode_size, filesystem_size_)) {
     error = "EROFS extended inode metadata is outside the image";
     return std::nullopt;
   }
@@ -200,7 +202,7 @@ std::optional<ErofsNode> ErofsReader::get_node(
   const std::uint64_t xattr_bytes =
       xattr_count == 0 ? 0 : 12ULL + 4ULL * (xattr_count - 1U);
   const std::uint64_t metadata_end = inode_offset + inode_size + xattr_bytes;
-  if (!range_ok(inode_offset + inode_size, xattr_bytes, source_.size())) {
+  if (!range_ok(inode_offset + inode_size, xattr_bytes, filesystem_size_)) {
     error = "EROFS inline xattr area exceeds the image";
     return std::nullopt;
   }
@@ -222,7 +224,7 @@ std::optional<ErofsNode> ErofsReader::get_node(
     if (data_length > std::numeric_limits<std::uint64_t>::max() /
                           info_.block_size ||
         !range_ok(data_offset, data_length * info_.block_size,
-                  source_.size())) {
+                  filesystem_size_)) {
       error = "EROFS flat file data extends beyond the image";
       return std::nullopt;
     }
@@ -230,19 +232,23 @@ std::optional<ErofsNode> ErofsReader::get_node(
   } else {
     const std::uint64_t tail = size % info_.block_size;
     const std::uint64_t inline_offset = metadata_end;
-    if (tail != 0 && !range_ok(inline_offset, tail, source_.size())) {
-      error = "EROFS inline tail data extends beyond the image";
+    const std::uint64_t inline_block_offset = inline_offset % info_.block_size;
+    if (tail != 0 &&
+        (inline_block_offset + tail > info_.block_size ||
+         !range_ok(inline_offset, tail, filesystem_size_))) {
+      error = "EROFS inline tail crosses its metadata block or filesystem boundary";
       return std::nullopt;
     }
     const std::uint64_t head_size = size - tail;
     const std::uint64_t data_offset =
         static_cast<std::uint64_t>(start_block) * info_.block_size;
     if (head_size != 0 &&
-        !range_ok(data_offset, head_size, source_.size())) {
-      error = "EROFS inline inode head data extends beyond the image";
+        !range_ok(data_offset, head_size, filesystem_size_)) {
+      error = "EROFS inline inode head data extends beyond the filesystem";
       return std::nullopt;
     }
     node.data_offset = data_offset;
+    node.inline_data_offset = inline_offset;
   }
   return node;
 }
@@ -284,21 +290,10 @@ ErofsReadResult ErofsReader::read_node_data(
       if (node.data_layout != 2) {
         return read_failure("EROFS data mapping is inconsistent");
       }
-      std::string inode_error;
-      const auto inode = get_node(node.nid, inode_error);
-      if (!inode.has_value()) return read_failure(std::move(inode_error));
-      const std::uint64_t inode_offset =
-          static_cast<std::uint64_t>(info_.metadata_start_block) *
-              info_.block_size + node.nid * kCompactInodeSize;
-      const std::uint64_t inode_size =
-          node.inode_version == 0 ? kCompactInodeSize : kExtendedInodeSize;
-      const std::uint64_t inline_offset =
-          inode_offset + inode_size +
-          (node.xattr_count == 0 ? 0 : 12ULL + 4ULL * (node.xattr_count - 1U));
-      physical = inline_offset + (logical - head_size);
+      physical = node.inline_data_offset + (logical - head_size);
       segment = result.bytes.size() - completed;
     }
-    if (!range_ok(physical, segment, source_.size())) {
+    if (!range_ok(physical, segment, filesystem_size_)) {
       return read_failure("EROFS data read exceeds image bounds");
     }
     std::string error;
@@ -484,6 +479,7 @@ std::optional<std::string> ErofsMetadataSource::read_text_file(
     error = result.error;
     return std::nullopt;
   }
+  if (result.bytes.empty()) return std::string{};
   return std::string(reinterpret_cast<const char*>(result.bytes.data()),
                      result.bytes.size());
 }
