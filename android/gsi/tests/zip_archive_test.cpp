@@ -145,6 +145,28 @@ void test_missing_system_image_is_rejected() {
   assert(!parsed.ok());
 }
 
+void test_local_crc_mismatch_is_rejected_during_parse() {
+  auto bytes = make_zip("system.img", "payload");
+  bytes[14] ^= 0x01U;
+  auto source = std::make_shared<MemorySource>(std::move(bytes));
+  const auto parsed = zerodroid::gsi::ZipArchive::open(source);
+  assert(!parsed.ok());
+}
+
+void test_duplicate_member_path_is_rejected() {
+  auto bytes = make_zip("system.img", "payload");
+  const std::size_t eocd = bytes.size() - 22;
+  const std::uint32_t central_offset =
+      static_cast<std::uint32_t>(bytes[eocd + 16]) |
+      (static_cast<std::uint32_t>(bytes[eocd + 17]) << 8U) |
+      (static_cast<std::uint32_t>(bytes[eocd + 18]) << 16U) |
+      (static_cast<std::uint32_t>(bytes[eocd + 19]) << 24U);
+  bytes[central_offset + 10] ^= 0x01U;
+  const auto parsed = zerodroid::gsi::ZipArchive::open(
+      std::make_shared<MemorySource>(std::move(bytes)));
+  assert(!parsed.ok());
+}
+
 void test_extraction_limit_is_enforced() {
   auto source = std::make_shared<MemorySource>(
       make_zip("system.img", "payload"));
@@ -162,5 +184,7 @@ int main() {
   test_path_traversal_is_rejected();
   test_missing_system_image_is_rejected();
   test_extraction_limit_is_enforced();
+  test_local_crc_mismatch_is_rejected_during_parse();
+  test_duplicate_member_path_is_rejected();
   return 0;
 }
