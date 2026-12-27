@@ -134,6 +134,21 @@ int main(int argc, char** argv) {
         "/system/etc/interop/nested/multi-block.bin", kMultiBlockFileSize);
     if (!multi_block.success ||
         !validate_multi_block_file(multi_block.bytes)) {
+      std::uint64_t directory_nid = reader.info().root_nid;
+      for (const std::string_view component : {"system", "etc"}) {
+        const auto listing = reader.read_directory(directory_nid);
+        if (!listing.success) {
+          std::cerr << "EROFS diagnostic directory read failed: "
+                    << listing.error << '\\n';
+          break;
+        }
+        std::cerr << "EROFS diagnostic entries at " << component << ":";
+        for (const auto& entry : listing.entries) {
+          std::cerr << " " << entry.name;
+          if (entry.name == component) directory_nid = entry.nid;
+        }
+        std::cerr << '\\n';
+      }
       return fail("EROFS multi-block nested file read/contents validation failed: " +
                   multi_block.error);
     }
