@@ -87,7 +87,8 @@ void finalize_erofs_superblock_checksum(MemoryImage& image) {
   image.write32(1024 + 8, 0x00000001U);
   image.write32(1024 + 4, 0);
   const std::uint32_t checksum = zerodroid::gsi::crc32c(
-      0x5045B54AU, image.bytes.data() + 1024 + 8, kBlock - 8U);
+      0x5045B54AU, image.bytes.data() + 1024 + 8,
+      kBlock - 1024U - 8U);
   image.write32(1024 + 4, checksum);
 }
 
