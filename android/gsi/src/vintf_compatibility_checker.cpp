@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <utility>
 
 namespace zerodroid::gsi {
 namespace {
@@ -87,10 +88,12 @@ VintfCompatibilityReport VintfCompatibilityChecker::check(
                 "Invalid or duplicate device HAL declaration", true);
       continue;
     }
+    std::set<std::pair<unsigned int, unsigned int>> device_versions;
     for (const auto& version : hal.versions) {
-      if (!valid_version(version)) {
+      if (!valid_version(version) ||
+          !device_versions.emplace(version.major, version.minor).second) {
         add_issue(VintfIssueCode::kInvalidDeclaration, hal.name,
-                  "Device HAL contains an invalid version", true);
+                  "Device HAL contains an invalid or duplicate version", true);
       }
     }
     std::set<std::string> interface_names;
@@ -123,10 +126,29 @@ VintfCompatibilityReport VintfCompatibilityChecker::check(
                 "Invalid or duplicate framework HAL requirement", true);
       continue;
     }
+    std::set<std::pair<unsigned int, unsigned int>> required_versions;
     for (const auto& version : requirement.versions) {
-      if (!valid_version(version)) {
+      if (!valid_version(version) ||
+          !required_versions.emplace(version.major, version.minor).second) {
         add_issue(VintfIssueCode::kInvalidDeclaration, requirement.name,
-                  "Framework HAL requirement contains an invalid version", true);
+                  "Framework HAL requirement contains an invalid or duplicate version", true);
+      }
+    }
+    std::set<std::string> required_interface_names;
+    for (const auto& interface : requirement.interfaces) {
+      if (!valid_text(interface.name, limits_.maximum_string_bytes) ||
+          interface.instances.size() > limits_.maximum_instances_per_interface ||
+          !required_interface_names.insert(interface.name).second) {
+        add_issue(VintfIssueCode::kInvalidDeclaration, requirement.name,
+                  "Invalid or duplicate framework HAL interface requirement", true);
+      }
+      std::set<std::string> required_instances;
+      for (const auto& instance : interface.instances) {
+        if (!valid_text(instance, limits_.maximum_string_bytes) ||
+            !required_instances.insert(instance).second) {
+          add_issue(VintfIssueCode::kInvalidDeclaration, requirement.name,
+                    "Invalid or duplicate framework HAL instance requirement", true);
+        }
       }
     }
 
