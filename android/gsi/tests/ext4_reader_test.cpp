@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "zerodroid/gsi/ext4_reader.h"
+#include "zerodroid/gsi/crc32c.h"
 
 #include <algorithm>
 #include <cassert>
@@ -109,7 +110,8 @@ struct DirectoryItem {
 };
 
 void write_directory(MemoryImage& image, std::uint32_t physical_block,
-                     const std::vector<DirectoryItem>& items) {
+                     const std::vector<DirectoryItem>& items,
+                     bool metadata_csum = false) {
   const std::size_t base =
       static_cast<std::size_t>(physical_block) * kBlockSize;
   std::size_t cursor = 0;
@@ -118,7 +120,9 @@ void write_directory(MemoryImage& image, std::uint32_t physical_block,
     const std::size_t minimum =
         (8U + item.name.size() + 3U) & ~static_cast<std::size_t>(3U);
     const std::size_t record_length =
-        i + 1 == items.size() ? kBlockSize - cursor : minimum;
+        i + 1 == items.size()
+            ? kBlockSize - cursor - (metadata_csum ? 12U : 0U)
+            : minimum;
     image.write32(base + cursor, item.inode);
     image.write16(base + cursor + 4,
                   static_cast<std::uint16_t>(record_length));
@@ -127,6 +131,14 @@ void write_directory(MemoryImage& image, std::uint32_t physical_block,
     image.bytes[base + cursor + 7] = item.type;
     image.write_string(base + cursor + 8, item.name);
     cursor += record_length;
+  }
+  if (metadata_csum) {
+    const std::size_t tail = base + kBlockSize - 12;
+    image.write32(tail, 0);
+    image.write16(tail + 4, 12);
+    image.bytes[tail + 6] = 0;
+    image.bytes[tail + 7] = 0xDE;
+    image.write32(tail + 8, 0);
   }
 }
 
@@ -168,6 +180,68 @@ MemoryImage make_android_metadata_image() {
   write_directory(image, 11, {{6, 1, "manifest.xml"}});
   image.write_string(12 * kBlockSize, manifest);
   image.write_string(13 * kBlockSize, build_prop);
+  return image;
+}
+
+std::uint32_t test_crc32c_u32(std::uint32_t crc, std::uint32_t value) {
+  const std::uint8_t bytes[4] = {
+      static_cast<std::uint8_t>(value),
+      static_cast<std::uint8_t>(value >> 8U),
+      static_cast<std::uint8_t>(value >> 16U),
+      static_cast<std::uint8_t>(value >> 24U)};
+  return zerodroid::gsi::crc32c(crc, bytes, sizeof(bytes));
+}
+
+void finalize_metadata_csum_image(MemoryImage& image) {
+  constexpr std::uint32_t seed_start = 0xFFFFFFFFU;
+  image.write32(kSuper + 0x64, 0x0001U | 0x0400U);
+  for (std::size_t i = 0; i < 16; ++i) {
+    image.bytes[kSuper + 0x68 + i] = static_cast<std::uint8_t>(i + 1U);
+  }
+  image.bytes[kSuper + 0x175] = 1;
+  const std::uint32_t seed =
+      zerodroid::gsi::crc32c(seed_start, image.bytes.data() + kSuper + 0x68, 16);
+
+  image.write16(kGroupDescriptor + 0x1E, 0);
+  std::uint32_t descriptor_crc = test_crc32c_u32(seed, 0);
+  descriptor_crc = zerodroid::gsi::crc32c(
+      descriptor_crc, image.bytes.data() + kGroupDescriptor, 32);
+  image.write16(kGroupDescriptor + 0x1E,
+                static_cast<std::uint16_t>(descriptor_crc));
+
+  for (std::uint32_t inode : {2U, 3U}) {
+    const std::size_t offset =
+        kInodeTable + static_cast<std::size_t>(inode - 1U) * 128U;
+    image.write16(offset + 0x7C, 0);
+    std::uint32_t inode_crc = test_crc32c_u32(seed, inode);
+    inode_crc = test_crc32c_u32(inode_crc, 0);
+    inode_crc = zerodroid::gsi::crc32c(inode_crc,
+                                      image.bytes.data() + offset, 128);
+    image.write16(offset + 0x7C,
+                  static_cast<std::uint16_t>(inode_crc));
+  }
+
+  std::uint32_t root_seed = test_crc32c_u32(seed, 2);
+  root_seed = test_crc32c_u32(root_seed, 0);
+  const std::size_t root_tail = 8 * kBlockSize + kBlockSize - 12;
+  image.write32(root_tail + 8,
+                zerodroid::gsi::crc32c(root_seed,
+                                       image.bytes.data() + 8 * kBlockSize,
+                                       kBlockSize - 12));
+
+  image.write32(kSuper + 0x3FC,
+                zerodroid::gsi::crc32c(seed_start, image.bytes.data() + kSuper,
+                                       0x3FC));
+}
+
+MemoryImage make_metadata_csum_image() {
+  MemoryImage image(32 * kBlockSize);
+  initialize_superblock(image);
+  write_extent_inode(image, 2, 0040755, kBlockSize, 8);
+  write_extent_inode(image, 3, 0100644, 5, 9);
+  write_directory(image, 8, {{3, 1, "build.prop"}}, true);
+  image.write_string(9 * kBlockSize, "hello");
+  finalize_metadata_csum_image(image);
   return image;
 }
 
@@ -280,16 +354,50 @@ void test_analyzer_reads_metadata_from_ext4_image() {
   assert(analysis.usable_for_descriptor_validation());
 }
 
-void test_rejects_journal_recovery_and_metadata_checksums() {
+void test_rejects_journal_recovery() {
   auto recovery = make_basic_image();
   recovery.write32(kSuper + 0x60, 0x0002U | 0x0040U | 0x0004U);
   Ext4Reader recovery_reader(recovery);
   assert(!recovery_reader.open().valid);
+}
 
-  auto checksummed = make_basic_image();
-  checksummed.write32(kSuper + 0x64, 0x0400U);
-  Ext4Reader checksummed_reader(checksummed);
-  assert(!checksummed_reader.open().valid);
+void test_verifies_metadata_csum_superblock_gdt_inode_and_directory() {
+  auto image = make_metadata_csum_image();
+  Ext4Reader reader(image);
+  assert(reader.open().valid);
+  const auto directory = reader.read_directory(2);
+  assert(directory.success);
+  assert(directory.entries.size() == 1);
+  assert(directory.entries.front().name == "build.prop");
+  const auto file = reader.read_file("/build.prop", 16);
+  assert(file.success);
+  assert(std::string(file.bytes.begin(), file.bytes.end()) == "hello");
+
+  auto bad_super = make_metadata_csum_image();
+  bad_super.bytes[kSuper + 0x78] ^= 0x01U;
+  Ext4Reader bad_super_reader(bad_super);
+  assert(!bad_super_reader.open().valid);
+
+  auto bad_descriptor = make_metadata_csum_image();
+  bad_descriptor.bytes[kGroupDescriptor + 8] ^= 0x01U;
+  Ext4Reader bad_descriptor_reader(bad_descriptor);
+  assert(bad_descriptor_reader.open().valid);
+  zerodroid::gsi::Ext4Node node;
+  std::string error;
+  assert(!bad_descriptor_reader.get_node(2, node, error));
+
+  auto bad_inode = make_metadata_csum_image();
+  bad_inode.bytes[kInodeTable + 128U + 0x0] ^= 0x01U;
+  Ext4Reader bad_inode_reader(bad_inode);
+  assert(bad_inode_reader.open().valid);
+  error.clear();
+  assert(!bad_inode_reader.get_node(2, node, error));
+
+  auto bad_directory = make_metadata_csum_image();
+  bad_directory.bytes[8 * kBlockSize + 8] ^= 0x01U;
+  Ext4Reader bad_directory_reader(bad_directory);
+  assert(bad_directory_reader.open().valid);
+  assert(!bad_directory_reader.read_directory(2).success);
 }
 
 void test_rejects_directory_record_outside_block() {
@@ -316,7 +424,7 @@ int main() {
   test_reads_extent_tree_with_external_leaf();
   test_analyzer_reads_metadata_from_ext4_image();
   test_enumerates_htree_indexed_directory_leaf_blocks();
-  test_rejects_journal_recovery_and_metadata_checksums();
+  test_rejects_journal_recovery();\n  test_verifies_metadata_csum_superblock_gdt_inode_and_directory();
   test_rejects_directory_record_outside_block();
   test_rejects_non_absolute_and_parent_paths();
   return 0;
