@@ -5,6 +5,7 @@
 #include "zerodroid/gsi/gsi_image_analyzer.h"
 
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -77,11 +78,12 @@ int main(int argc, char** argv) {
     const auto opened = reader.open();
     if (!opened.valid) return fail("ext4 open failed: " + opened.error);
     zerodroid::gsi::Ext4MetadataSource metadata(reader);
+    std::string error;
     const auto build_prop =
         metadata.read_text_file("/system/build.prop",
-                                kMaximumBuildPropertyBytes, image.error());
+                                kMaximumBuildPropertyBytes, error);
     if (!build_prop.has_value()) {
-      return fail("ext4 build.prop read failed: " + image.error());
+      return fail("ext4 build.prop read failed: " + error);
     }
     if (build_prop->find("ro.build.version.sdk=34") == std::string::npos) {
       return fail("ext4 build.prop does not contain expected SDK 34");
