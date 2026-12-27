@@ -32,7 +32,7 @@ target_link_libraries(zerodroid_gsi_contract
 )
 
 target_compile_options(zerodroid_gsi_contract
-  PRIVATE -Wall -Wextra -Wpedantic -Werror
+  PRIVATE -Wall -Wextra -Wpedantic -Werror -Wno-missing-field-initializers
 )
 
 include(CTest)
