@@ -120,7 +120,7 @@ ErofsOpenResult ErofsReader::open() {
   const std::uint32_t blocks = u32(sb.data(), 0x24);
   const std::uint32_t meta_block = u32(sb.data(), 0x28);
   const std::uint64_t root_nid = u16(sb.data(), 0x0E);
-  if (blocks == 0 || meta_block >= blocks || root_nid == 0) {
+  if (blocks == 0 || meta_block >= blocks) {
     info_.error = "EROFS superblock has invalid block or root inode metadata";
     return info_;
   }
