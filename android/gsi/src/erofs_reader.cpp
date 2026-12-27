@@ -388,9 +388,6 @@ ErofsDirectoryResult ErofsReader::read_directory(std::uint64_t nid) const {
         if (name == "." || name == "..") continue;
         return directory_failure("EROFS directory contains an unsafe filename");
       }
-      if (child_nid == 0) {
-        return directory_failure("EROFS directory contains a zero NID");
-      }
       ErofsNodeType type = ErofsNodeType::kUnknown;
       switch (file_type) {
         case 1: type = ErofsNodeType::kRegular; break;
