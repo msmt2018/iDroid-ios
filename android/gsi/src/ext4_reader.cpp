@@ -112,6 +112,55 @@ Ext4NodeType directory_type(std::uint8_t type) noexcept {
   }
 }
 
+bool verify_dx_checksum(const std::uint8_t* block, std::size_t block_size,
+                         std::uint32_t inode_seed, bool root,
+                         std::string& error) noexcept {
+  const std::size_t count_offset = root ? 32U : 8U;
+  if (block_size < count_offset + 4U + 8U) {
+    error = "ext4 htree index block is too small";
+    return false;
+  }
+  if (root) {
+    if (u32(block, 0) == 0 || u16(block, 4) != 12 ||
+        u32(block, 12) == 0 || u16(block, 16) != block_size - 12U ||
+        u32(block, 24) != 0 || block[28] != 1U || block[29] != 8U ||
+        block[30] != 0 || block[31] != 0) {
+      error = "ext4 htree root header is malformed";
+      return false;
+    }
+  } else if (u32(block, 0) != 0 || u16(block, 4) != block_size ||
+             block[6] != 0 || block[7] != 0) {
+    error = "ext4 htree interior node header is malformed";
+    return false;
+  }
+  const std::uint16_t limit = u16(block, count_offset);
+  const std::uint16_t count = u16(block, count_offset + 2U);
+  const std::size_t available =
+      (block_size - sizeof(std::uint32_t) * 2U - count_offset) / 8U;
+  if (limit == 0 || limit > available || count == 0 || count > limit) {
+    error = "ext4 htree count/limit fields are invalid";
+    return false;
+  }
+  const std::size_t tail_offset = count_offset +
+                                 static_cast<std::size_t>(limit) * 8U;
+  if (!range_ok(tail_offset, 8U, block_size) ||
+      u32(block, tail_offset) != 0) {
+    error = "ext4 htree checksum tail is malformed";
+    return false;
+  }
+  const std::uint32_t expected = u32(block, tail_offset + 4U);
+  std::uint32_t actual = crc32c(
+      inode_seed, block, count_offset + static_cast<std::size_t>(count) * 8U);
+  actual = crc32c(actual, block + tail_offset, sizeof(std::uint32_t));
+  constexpr std::uint32_t zero_checksum = 0;
+  actual = crc32c_u32(actual, zero_checksum);
+  if (actual != expected) {
+    error = "ext4 htree index metadata checksum mismatch";
+    return false;
+  }
+  return true;
+}
+
 std::string read_label(const std::uint8_t* data, std::size_t offset,
                        std::size_t length) {
   std::size_t end = 0;
@@ -442,6 +491,7 @@ bool Ext4Reader::get_node(std::uint32_t inode, Ext4Node& node,
 }
 
 bool Ext4Reader::map_file_block(const std::uint8_t* inode_block,
+                                std::uint32_t inode_number,
                                 std::uint32_t logical_block,
                                 std::uint64_t& physical_block,
                                 std::uint32_t& run_length, bool& hole,
@@ -459,7 +509,9 @@ bool Ext4Reader::map_file_block(const std::uint8_t* inode_block,
     const std::uint16_t maximum = u16(current, 4);
     const std::uint16_t depth = u16(current, 6);
     const std::size_t capacity =
-        (level == 0 ? root.size() : info_.block_size) - kExtentHeaderSize;
+        (level == 0 ? root.size() : info_.block_size -
+             (metadata_csum_ ? sizeof(std::uint32_t) : 0U)) -
+        kExtentHeaderSize;
     if (magic != kExtentMagic || depth > limits_.maximum_extent_tree_depth ||
         (expected_depth != std::numeric_limits<std::uint32_t>::max() &&
          depth + 1U != expected_depth) ||
@@ -543,16 +595,24 @@ bool Ext4Reader::map_file_block(const std::uint8_t* inode_block,
       hole = true;
       return true;
     }
-    if (metadata_csum_) {
-      error = "ext4 metadata_csum external extent blocks are not yet supported";
-      return false;
-    }
     external.assign(info_.block_size, 0);
     const std::uint64_t child_offset = child_block * info_.block_size;
     if (!source_.read_at(child_offset, external.data(), external.size(),
                          error)) {
       if (error.empty()) error = "Unable to read ext4 extent index block";
       return false;
+    }
+    if (metadata_csum_) {
+      const std::uint32_t generation = u32(inode_block, 0x3CU);
+      std::uint32_t inode_seed = crc32c_u32(checksum_seed_, inode_number);
+      inode_seed = crc32c_u32(inode_seed, generation);
+      const std::uint32_t expected = u32(external.data(), info_.block_size - 4U);
+      const std::uint32_t actual = crc32c(
+          inode_seed, external.data(), info_.block_size - 4U);
+      if (actual != expected) {
+        error = "ext4 extent-tree block metadata checksum mismatch";
+        return false;
+      }
     }
     current = external.data();
     expected_depth = depth;
@@ -594,7 +654,7 @@ Ext4ReadResult Ext4Reader::read_file(std::uint32_t inode,
     std::uint64_t physical_block = 0;
     std::uint32_t run_length = 0;
     bool hole = false;
-    if (!map_file_block(raw.data() + 0x28, logical_block, physical_block,
+    if (!map_file_block(raw.data() + 0x28, inode, logical_block, physical_block,
                         run_length, hole, error)) {
       return read_failure(std::move(error));
     }
@@ -631,10 +691,6 @@ Ext4DirectoryResult Ext4Reader::read_directory(std::uint32_t inode) const {
     return directory_failure(std::move(error));
   }
   const bool indexed_directory = (node.flags & kInodeFlagIndex) != 0;
-  if (metadata_csum_ && indexed_directory) {
-    return directory_failure(
-        "ext4 metadata_csum indexed directories are not yet supported");
-  }
   // Indexed directories are enumerated by scanning every logical directory
   // block. Htree root/interior blocks contain zero-inode fake dirents and are
   // skipped by the ordinary dirent walker; leaf blocks contain normal entries.
@@ -654,27 +710,43 @@ Ext4DirectoryResult Ext4Reader::read_directory(std::uint32_t inode) const {
     const std::size_t block_start = cursor;
     const std::size_t block_length =
         std::min<std::size_t>(info_.block_size, data.bytes.size() - cursor);
+    const bool htree_index_block =
+        indexed_directory &&
+        (cursor == 0 ||
+         (block_length >= 8 && u32(data.bytes.data() + block_start, 0) == 0 &&
+          u16(data.bytes.data() + block_start, 4) == info_.block_size));
     if (metadata_csum_) {
-      if (block_length != info_.block_size || block_length < 12) {
+      if (block_length != info_.block_size) {
         return directory_failure("ext4 checksummed directory block is truncated");
       }
-      const std::size_t tail = block_start + info_.block_size - 12;
-      const std::uint8_t* tail_data = data.bytes.data() + tail;
-      if (u32(tail_data, 0) != 0 || u16(tail_data, 4) != 12 ||
-          tail_data[6] != 0 || tail_data[7] != 0xDE) {
-        return directory_failure("ext4 directory checksum tail is malformed");
-      }
-      const std::uint32_t expected = u32(tail_data, 8);
-      const std::uint32_t actual =
-          crc32c(inode_checksum_seed, data.bytes.data() + block_start,
-                 info_.block_size - 12);
-      if (actual != expected) {
-        return directory_failure("ext4 directory metadata checksum mismatch");
+      if (htree_index_block) {
+        if (!verify_dx_checksum(data.bytes.data() + block_start,
+                                info_.block_size, inode_checksum_seed,
+                                cursor == 0, error)) {
+          return directory_failure(std::move(error));
+        }
+      } else {
+        if (block_length < 12) {
+          return directory_failure("ext4 checksummed directory block is too small");
+        }
+        const std::size_t tail = block_start + info_.block_size - 12;
+        const std::uint8_t* tail_data = data.bytes.data() + tail;
+        if (u32(tail_data, 0) != 0 || u16(tail_data, 4) != 12 ||
+            tail_data[6] != 0 || tail_data[7] != 0xDE) {
+          return directory_failure("ext4 directory checksum tail is malformed");
+        }
+        const std::uint32_t expected = u32(tail_data, 8);
+        const std::uint32_t actual =
+            crc32c(inode_checksum_seed, data.bytes.data() + block_start,
+                   info_.block_size - 12);
+        if (actual != expected) {
+          return directory_failure("ext4 directory metadata checksum mismatch");
+        }
       }
     }
     const std::size_t parse_end =
         block_start + block_length - (metadata_csum_ ? 12U : 0U);
-    if (indexed_directory && cursor == 0) {
+    if (htree_index_block) {
       cursor = block_start + block_length;
       continue;
     }
