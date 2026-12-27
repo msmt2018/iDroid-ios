@@ -122,17 +122,26 @@ ErofsOpenResult ErofsReader::open() {
   const std::uint32_t compatible = u32(sb.data(), 0x08);
   constexpr std::uint32_t kFeatureCompatSuperblockChecksum = 0x00000001U;
   if ((compatible & kFeatureCompatSuperblockChecksum) != 0) {
-    std::vector<std::uint8_t> checksum_block(block_size);
-    if (!source_.read_at(kSuperOffset, checksum_block.data(),
-                         checksum_block.size(), info_.error)) {
+    std::size_t checksum_length = block_size;
+    if (checksum_length > kSuperOffset) {
+      checksum_length -= kSuperOffset;
+    }
+    if (checksum_length < 8U) {
+      info_.error = "EROFS superblock checksum range is too small";
+      return info_;
+    }
+    checksum_length -= 8U;
+    std::vector<std::uint8_t> checksum_data(checksum_length);
+    if (!source_.read_at(kSuperOffset + 8U, checksum_data.data(),
+                         checksum_data.size(), info_.error)) {
       if (info_.error.empty()) {
-        info_.error = "Unable to read EROFS superblock checksum block";
+        info_.error = "Unable to read EROFS superblock checksum range";
       }
       return info_;
     }
-    const std::uint32_t expected = u32(checksum_block.data(), 4);
+    const std::uint32_t expected = u32(sb.data(), 4);
     const std::uint32_t actual =
-        crc32c(0x5045B54AU, checksum_block.data() + 8, block_size - 8U);
+        crc32c(0x5045B54AU, checksum_data.data(), checksum_data.size());
     if (actual != expected) {
       info_.error = "EROFS superblock CRC32C checksum mismatch";
       return info_;
