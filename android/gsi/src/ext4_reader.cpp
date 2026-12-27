@@ -127,6 +127,8 @@ Ext4Reader::Ext4Reader(const GuestImageSource& source,
 
 Ext4OpenResult Ext4Reader::open() {
   opened_ = false;
+  metadata_csum_ = false;
+  checksum_seed_ = 0;
   info_ = {};
   if (limits_.maximum_file_size == 0 ||
       limits_.maximum_directory_entries == 0 ||
@@ -529,6 +531,10 @@ bool Ext4Reader::map_file_block(const std::uint8_t* inode_block,
       hole = true;
       return true;
     }
+    if (metadata_csum_) {
+      error = "ext4 metadata_csum external extent blocks are not yet supported";
+      return false;
+    }
     external.assign(info_.block_size, 0);
     const std::uint64_t child_offset = child_block * info_.block_size;
     if (!source_.read_at(child_offset, external.data(), external.size(),
@@ -612,16 +618,55 @@ Ext4DirectoryResult Ext4Reader::read_directory(std::uint32_t inode) const {
   if (!read_inode(inode, raw_inode, error)) {
     return directory_failure(std::move(error));
   }
+  const bool indexed_directory = (node.flags & kInodeFlagIndex) != 0;
+  if (metadata_csum_ && indexed_directory) {
+    return directory_failure(
+        "ext4 metadata_csum indexed directories are not yet supported");
+  }
   // Indexed directories are enumerated by scanning every logical directory
   // block. Htree root/interior blocks contain zero-inode fake dirents and are
   // skipped by the ordinary dirent walker; leaf blocks contain normal entries.
   const auto data = read_file(inode, 0, static_cast<std::size_t>(node.size));
   if (!data.success) return directory_failure(data.error);
 
+  std::uint32_t inode_checksum_seed = 0;
+  if (metadata_csum_) {
+    inode_checksum_seed = crc32c_u32(checksum_seed_, inode);
+    inode_checksum_seed =
+        crc32c_u32(inode_checksum_seed, u32(raw_inode.data(), 0x64));
+  }
+
   Ext4DirectoryResult result;
   std::size_t cursor = 0;
-  const bool indexed_directory = (node.flags & kInodeFlagIndex) != 0;
   while (cursor < data.bytes.size()) {
+    const std::size_t block_start = cursor;
+    const std::size_t block_length =
+        std::min<std::size_t>(info_.block_size, data.bytes.size() - cursor);
+    if (metadata_csum_) {
+      if (block_length != info_.block_size || block_length < 12) {
+        return directory_failure("ext4 checksummed directory block is truncated");
+      }
+      const std::size_t tail = block_start + info_.block_size - 12;
+      const std::uint8_t* tail_data = data.bytes.data() + tail;
+      if (u32(tail_data, 0) != 0 || u16(tail_data, 4) != 12 ||
+          tail_data[6] != 0 || tail_data[7] != 0xDE) {
+        return directory_failure("ext4 directory checksum tail is malformed");
+      }
+      const std::uint32_t expected = u32(tail_data, 8);
+      const std::uint32_t actual =
+          crc32c(inode_checksum_seed, data.bytes.data() + block_start,
+                 info_.block_size - 12);
+      if (actual != expected) {
+        return directory_failure("ext4 directory metadata checksum mismatch");
+      }
+    }
+    const std::size_t parse_end =
+        block_start + block_length - (metadata_csum_ ? 12U : 0U);
+    if (indexed_directory && cursor == 0) {
+      cursor = block_start + block_length;
+      continue;
+    }
+    while (cursor < parse_end) {
     // Linux ext4 treats logical block zero of an indexed directory as the
     // dx root, not as a normal directory-entry leaf. Its ".." dirent spans
     // the block and the dx root payload occupies that record's slack area.
@@ -630,8 +675,7 @@ Ext4DirectoryResult Ext4Reader::read_directory(std::uint32_t inode) const {
       cursor += std::min<std::size_t>(info_.block_size, data.bytes.size());
       continue;
     }
-    const std::size_t block_remaining =
-        info_.block_size - (cursor % info_.block_size);
+    const std::size_t block_remaining = parse_end - cursor;
     if (block_remaining < 8) {
       cursor += block_remaining;
       continue;
@@ -665,6 +709,8 @@ Ext4DirectoryResult Ext4Reader::read_directory(std::uint32_t inode) const {
       }
     }
     cursor += record_length;
+    }
+    cursor = block_start + block_length;
   }
   result.success = true;
   return result;
