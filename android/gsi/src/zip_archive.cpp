@@ -6,6 +6,7 @@
 #include <array>
 #include <cstring>
 #include <limits>
+#include <set>
 #include <string_view>
 #include <utility>
 
@@ -83,6 +84,19 @@ bool safe_archive_name(std::string_view name, bool& is_directory) noexcept {
     start = end + 1;
   }
   return is_directory;
+}
+
+bool validate_extra_fields(std::span<const std::uint8_t> extra) noexcept {
+  std::size_t cursor = 0;
+  while (cursor < extra.size()) {
+    if (extra.size() - cursor < 4) return false;
+    const std::uint16_t identifier = u16(extra.data() + cursor);
+    const std::uint16_t length = u16(extra.data() + cursor + 2);
+    cursor += 4;
+    if (length > extra.size() - cursor || identifier == 0x0001U) return false;
+    cursor += length;
+  }
+  return true;
 }
 
 std::uint32_t crc32_update(std::uint32_t crc,
@@ -209,6 +223,9 @@ ZipArchiveParseResult ZipArchive::open(
   ZipArchive archive;
   archive.source_ = std::move(source);
   archive.entries_.reserve(total_entries);
+  std::set<std::string> unique_names;
+  std::vector<std::pair<std::uint64_t, std::uint64_t>> local_ranges;
+  local_ranges.reserve(total_entries);
   std::size_t cursor = 0;
   for (std::uint32_t index = 0; index < total_entries; ++index) {
     if (cursor > central.size() ||
@@ -265,8 +282,19 @@ ZipArchiveParseResult ZipArchive::open(
                                        central_offset + cursor}};
     }
 
+    const std::span<const std::uint8_t> central_extra(
+        record + kCentralFixedSize + name_size, extra_size);
+    if (!validate_extra_fields(central_extra)) {
+      return {.error = ZipArchiveError{"Malformed or ZIP64 central extra field",
+                                       central_offset + cursor}};
+    }
+
     std::string name(reinterpret_cast<const char*>(record + kCentralFixedSize),
                      name_size);
+    if (!unique_names.insert(name).second) {
+      return {.error = ZipArchiveError{"Duplicate ZIP member paths are forbidden",
+                                       central_offset + cursor}};
+    }
     bool is_directory = false;
     if (!safe_archive_name(name, is_directory)) {
       return {.error = ZipArchiveError{"Unsafe ZIP entry path",
@@ -316,6 +344,21 @@ ZipArchiveParseResult ZipArchive::open(
       return {.error = ZipArchiveError{"ZIP local filename mismatch",
                                        local_fixed_end}};
     }
+    std::vector<std::uint8_t> local_extra(local_extra_size);
+    const std::uint64_t local_extra_offset = local_fixed_end + local_name_size;
+    if (!read_exact(*archive.source_, local_extra_offset, local_extra) ||
+        !validate_extra_fields(local_extra)) {
+      return {.error = ZipArchiveError{"Malformed or ZIP64 local extra field",
+                                       local_extra_offset}};
+    }
+    if ((flags & kDataDescriptorFlag) == 0 &&
+        (u32(local.data() + 14) != crc ||
+         u32(local.data() + 18) != compressed ||
+         u32(local.data() + 22) != uncompressed)) {
+      return {.error = ZipArchiveError{"ZIP local and central sizes or CRC disagree",
+                                       local_offset}};
+    }
+
     std::uint64_t data_offset = 0;
     if (add_overflow(local_fixed_end,
                      static_cast<std::uint64_t>(local_name_size) + local_extra_size,
@@ -328,6 +371,8 @@ ZipArchiveParseResult ZipArchive::open(
       return {.error = ZipArchiveError{"ZIP member data overlaps directory or EOF",
                                        data_offset}};
     }
+
+    local_ranges.emplace_back(local_offset, data_end);
 
     if (name == "system.img") {
       if (archive.system_image_index_.has_value()) {
@@ -354,6 +399,14 @@ ZipArchiveParseResult ZipArchive::open(
         .is_directory = is_directory,
     });
     cursor += static_cast<std::size_t>(record_size);
+  }
+
+  std::sort(local_ranges.begin(), local_ranges.end());
+  for (std::size_t index = 1; index < local_ranges.size(); ++index) {
+    if (local_ranges[index].first < local_ranges[index - 1].second) {
+      return {.error = ZipArchiveError{"Overlapping ZIP local records are forbidden",
+                                       local_ranges[index].first}};
+    }
   }
 
   if (cursor != central.size()) {
