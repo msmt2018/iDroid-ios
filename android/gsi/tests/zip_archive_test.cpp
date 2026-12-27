@@ -185,6 +185,6 @@ int main() {
   test_missing_system_image_is_rejected();
   test_extraction_limit_is_enforced();
   test_local_crc_mismatch_is_rejected_during_parse();
-  test_duplicate_member_path_is_rejected();
+  test_unsupported_central_method_is_rejected();
   return 0;
 }
