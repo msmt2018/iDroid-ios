@@ -225,7 +225,7 @@ std::optional<ErofsNode> ErofsReader::get_node(
                           info_.block_size ||
         !range_ok(data_offset, data_length * info_.block_size,
                   filesystem_size_)) {
-      error = "EROFS flat file data extends beyond the image";
+      error = "EROFS flat file data extends beyond the filesystem";
       return std::nullopt;
     }
     node.data_offset = data_offset;
