@@ -2,6 +2,7 @@
 
 #include "zerodroid/gsi/zip_archive.h"
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstdint>
