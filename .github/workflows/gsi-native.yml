@@ -30,7 +30,7 @@ jobs:
       - name: Install native dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes cmake ninja-build zlib1g-dev
+          sudo apt-get install --yes cmake ninja-build zlib1g-dev e2fsprogs erofs-utils
 
       - name: Configure
         run: |
@@ -40,6 +40,35 @@ jobs:
 
       - name: Build
         run: cmake --build build/gsi --parallel 2
+
+      - name: Generate real filesystem fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture_root="$RUNNER_TEMP/gsi-root"
+          mkdir -p "$fixture_root/system/etc/vintf"
+          cat > "$fixture_root/system/build.prop" <<'EOF'
+          ro.build.version.release=14
+          ro.build.version.sdk=34
+          ro.build.version.codename=REL
+          ro.build.fingerprint=google/test/test:14/UP1A/1:user/release-keys
+          ro.product.cpu.abilist=arm64-v8a,armeabi-v7a
+          ro.product.cpu.abi=arm64-v8a
+          ro.treble.enabled=true
+          EOF
+          cat > "$fixture_root/system/etc/vintf/manifest.xml" <<'EOF'
+          <manifest version="1.0"></manifest>
+          EOF
+          mkfs.erofs -T 0 "$RUNNER_TEMP/system.erofs" "$fixture_root"
+          truncate -s 64M "$RUNNER_TEMP/system.ext4"
+          mke2fs -q -F -t ext4 -b 4096 -I 256 \
+            -O extent,filetype,metadata_csum,^has_journal,^64bit,^flex_bg,^dir_index,^orphan_file,^resize_inode,^huge_file,^dir_nlink,^extra_isize \
+            -d "$fixture_root" "$RUNNER_TEMP/system.ext4"
+
+      - name: Test real filesystem image interoperability
+        run: |
+          build/gsi/filesystem_image_interop_test erofs "$RUNNER_TEMP/system.erofs"
+          build/gsi/filesystem_image_interop_test ext4 "$RUNNER_TEMP/system.ext4"
 
       - name: Test
         run: ctest --test-dir build/gsi --output-on-failure
