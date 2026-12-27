@@ -199,6 +199,7 @@ void test_reads_extent_tree_with_external_leaf() {
   image.write16(inode + 0x2C, 4);
   image.write32(inode + 0x34, 0);
   image.write32(inode + 0x38, 14);
+  image.write16(inode + 0x3C, 0);
   image.write16(14 * kBlockSize, 0xF30A);
   image.write16(14 * kBlockSize + 2, 1);
   image.write16(14 * kBlockSize + 4, 84);
