@@ -13,6 +13,7 @@ GuestSystemBackend& GuestSystemCoordinator::backend(GuestSystemMode mode) noexce
   return mode == GuestSystemMode::kIos ? ios_backend_ : android_backend_;
 }
 TransitionResult GuestSystemCoordinator::finish_failure(TransitionError error, std::string detail) noexcept {
+  std::lock_guard<std::mutex> lock(state_mutex_);
   state_.phase = TransitionPhase::kFailed;
   state_.last_error = error;
   state_.detail = std::move(detail);
@@ -20,46 +21,68 @@ TransitionResult GuestSystemCoordinator::finish_failure(TransitionError error, s
   return TransitionResult{false, error, state_};
 }
 TransitionResult GuestSystemCoordinator::select(GuestSystemMode target) noexcept {
-  std::lock_guard<std::mutex> lock(mutex_);
-  if (state_.phase != TransitionPhase::kStable) return TransitionResult{false, TransitionError::kBusy, state_};
-  if (target == state_.active) {
+  std::unique_lock<std::mutex> transition_lock(transition_mutex_, std::try_to_lock);
+  if (!transition_lock.owns_lock()) {
+    const GuestSystemSnapshot current = snapshot();
+    return TransitionResult{false, TransitionError::kBusy, current};
+  }
+
+  GuestSystemSnapshot initial = snapshot();
+  if (initial.phase != TransitionPhase::kStable) {
+    return TransitionResult{false, TransitionError::kBusy, initial};
+  }
+  if (target == initial.active) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
     state_.selected = target;
     state_.last_error = TransitionError::kNone;
     state_.detail.clear();
     return TransitionResult{true, TransitionError::kNone, state_};
   }
-  GuestSystemBackend& previous = backend(state_.active);
+
+  GuestSystemBackend& previous = backend(initial.active);
   GuestSystemBackend& next = backend(target);
   if (!next.available()) {
-    GuestSystemSnapshot rejected = state_;
-    rejected.last_error = TransitionError::kTargetUnavailable;
-    rejected.detail = "target backend is unavailable";
-    return TransitionResult{false, rejected.last_error, rejected};
+    initial.last_error = TransitionError::kTargetUnavailable;
+    initial.detail = "target backend is unavailable";
+    return TransitionResult{false, initial.last_error, initial};
   }
+
   BackendResult result = next.prepare();
   if (!result.success) {
-    GuestSystemSnapshot rejected = state_;
-    rejected.last_error = TransitionError::kTargetStartFailed;
-    rejected.detail = result.detail;
-    return TransitionResult{false, rejected.last_error, rejected};
+    initial.last_error = TransitionError::kTargetStartFailed;
+    initial.detail = result.detail;
+    return TransitionResult{false, initial.last_error, initial};
   }
-  state_.phase = TransitionPhase::kQuiescingPrevious;
+
+  const auto set_phase = [this](TransitionPhase phase) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    state_.phase = phase;
+  };
+
+  set_phase(TransitionPhase::kQuiescingPrevious);
   result = previous.quiesce();
   if (!result.success) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
     state_.phase = TransitionPhase::kStable;
     state_.last_error = TransitionError::kQuiesceFailed;
     state_.detail = result.detail;
     return TransitionResult{false, state_.last_error, state_};
   }
-  state_.phase = TransitionPhase::kStoppingPrevious;
+
+  set_phase(TransitionPhase::kStoppingPrevious);
   result = previous.stop();
   if (!result.success) return finish_failure(TransitionError::kStopFailed, result.detail);
-  state_.phase = TransitionPhase::kVerifyingPreviousStopped;
-  if (!previous.verify_stopped()) return finish_failure(TransitionError::kPreviousStillRunning, "previous backend still owns live resources");
-  state_.phase = TransitionPhase::kStartingTarget;
+
+  set_phase(TransitionPhase::kVerifyingPreviousStopped);
+  if (!previous.verify_stopped()) {
+    return finish_failure(TransitionError::kPreviousStillRunning,
+                          "previous backend still owns live resources");
+  }
+
+  set_phase(TransitionPhase::kStartingTarget);
   result = next.start();
   if (!result.success) {
-    state_.phase = TransitionPhase::kRollingBackTarget;
+    set_phase(TransitionPhase::kRollingBackTarget);
     const BackendResult stopped = next.stop();
     if (!stopped.success) {
       return finish_failure(TransitionError::kTargetStopFailed,
@@ -70,7 +93,7 @@ TransitionResult GuestSystemCoordinator::select(GuestSystemMode target) noexcept
       return finish_failure(TransitionError::kTargetStillRunning,
                             "target start failed but target still owns live resources");
     }
-    state_.phase = TransitionPhase::kRestoringPrevious;
+    set_phase(TransitionPhase::kRestoringPrevious);
     const BackendResult restored = previous.start();
     if (!restored.success) {
       return finish_failure(TransitionError::kRollbackFailed,
@@ -83,30 +106,48 @@ TransitionResult GuestSystemCoordinator::select(GuestSystemMode target) noexcept
                             "previous backend restarted but did not become ready: " +
                                 ready.detail);
     }
+    std::lock_guard<std::mutex> lock(state_mutex_);
     state_.phase = TransitionPhase::kStable;
     state_.last_error = TransitionError::kTargetStartFailed;
     state_.detail = result.detail;
     ++state_.generation;
     return TransitionResult{false, state_.last_error, state_};
   }
-  state_.phase = TransitionPhase::kWaitingForTargetReady;
+
+  set_phase(TransitionPhase::kWaitingForTargetReady);
   result = next.await_ready();
   if (!result.success) {
-    state_.phase = TransitionPhase::kRollingBackTarget;
+    set_phase(TransitionPhase::kRollingBackTarget);
     const BackendResult stopped = next.stop();
-    if (!stopped.success) return finish_failure(TransitionError::kTargetStopFailed, "target failed readiness and could not be stopped: " + stopped.detail);
-    if (!next.verify_stopped()) return finish_failure(TransitionError::kTargetStillRunning, "target failed readiness but still owns live resources");
-    state_.phase = TransitionPhase::kRestoringPrevious;
+    if (!stopped.success) {
+      return finish_failure(TransitionError::kTargetStopFailed,
+                            "target failed readiness and could not be stopped: " +
+                                stopped.detail);
+    }
+    if (!next.verify_stopped()) {
+      return finish_failure(TransitionError::kTargetStillRunning,
+                            "target failed readiness but still owns live resources");
+    }
+    set_phase(TransitionPhase::kRestoringPrevious);
     const BackendResult restored = previous.start();
-    if (!restored.success) return finish_failure(TransitionError::kRollbackFailed, "previous backend restart failed: " + restored.detail);
+    if (!restored.success) {
+      return finish_failure(TransitionError::kRollbackFailed,
+                            "previous backend restart failed: " + restored.detail);
+    }
     const BackendResult ready = previous.await_ready();
-    if (!ready.success) return finish_failure(TransitionError::kRollbackFailed, "previous backend did not become ready: " + ready.detail);
+    if (!ready.success) {
+      return finish_failure(TransitionError::kRollbackFailed,
+                            "previous backend did not become ready: " + ready.detail);
+    }
+    std::lock_guard<std::mutex> lock(state_mutex_);
     state_.phase = TransitionPhase::kStable;
     state_.last_error = TransitionError::kTargetNotReady;
     state_.detail = result.detail;
     ++state_.generation;
     return TransitionResult{false, state_.last_error, state_};
   }
+
+  std::lock_guard<std::mutex> lock(state_mutex_);
   state_.selected = target;
   state_.active = target;
   state_.phase = TransitionPhase::kStable;
@@ -116,7 +157,7 @@ TransitionResult GuestSystemCoordinator::select(GuestSystemMode target) noexcept
   return TransitionResult{true, TransitionError::kNone, state_};
 }
 GuestSystemSnapshot GuestSystemCoordinator::snapshot() const {
-  std::lock_guard<std::mutex> lock(mutex_);
+  std::lock_guard<std::mutex> lock(state_mutex_);
   return state_;
 }
 std::string_view to_string(GuestSystemMode mode) noexcept {
