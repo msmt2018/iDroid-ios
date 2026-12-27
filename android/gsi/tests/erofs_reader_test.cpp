@@ -2,7 +2,6 @@
 
 #include "zerodroid/gsi/erofs_reader.h"
 
-#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <cstring>
@@ -69,24 +68,11 @@ MemoryImage make_image() {
   std::memcpy(image.bytes.data() + kFileData, file_content.data(),
               file_content.size());
 
-  auto* dir = image.bytes.data() + kDirectoryData;
   image.write64(kDirectoryData, 1);
-  image.write16(kDirectoryData + 8, 24);
-  dir[10] = 2;
-  dir[11] = 0;
-  image.write64(kDirectoryData + 12, 1);
-  image.write16(kDirectoryData + 20, 25);
-  dir[22] = 1;
-  dir[23] = 0;
-  image.write64(kDirectoryData + 24, 1);
-  image.write16(kDirectoryData + 32, 27);
-  dir[34] = 1;
-  dir[35] = 0;
-  image.write64(kDirectoryData + 36, 1);
-  image.write16(kDirectoryData + 44, 29);
-  dir[46] = 1;
-  dir[47] = 0;
-  std::memcpy(dir + 24, "build.prop", 10);
+  image.write16(kDirectoryData + 8, 12);
+  image.bytes[kDirectoryData + 10] = 1;
+  image.bytes[kDirectoryData + 11] = 0;
+  std::memcpy(image.bytes.data() + kDirectoryData + 12, "build.prop", 10);
   return image;
 }
 
@@ -97,6 +83,10 @@ void test_open_and_read_flat_file_by_path() {
   assert(opened.valid);
   assert(opened.block_size == kBlock);
   assert(opened.root_nid == 0);
+  const auto directory = reader.read_directory(0);
+  assert(directory.success);
+  assert(directory.entries.size() == 1);
+  assert(directory.entries.front().name == "build.prop");
   const auto file = reader.read_file("/build.prop", 16);
   assert(file.success);
   assert(std::string(file.bytes.begin(), file.bytes.end()) == "hello");
