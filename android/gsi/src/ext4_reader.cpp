@@ -42,6 +42,7 @@ constexpr std::uint32_t kSupportedRoCompat =
     kRoCompatSparseSuper | kRoCompatLargeFile | kRoCompatBtreeDir |
     kRoCompatHugeFile | kRoCompatDirNlink | kRoCompatExtraIsize;
 constexpr std::uint32_t kInodeFlagExtents = 0x00080000;
+constexpr std::uint32_t kInodeFlagIndex = 0x00001000;
 constexpr std::uint16_t kExtentMagic = 0xF30A;
 constexpr std::size_t kExtentHeaderSize = 12;
 constexpr std::size_t kExtentRecordSize = 12;
@@ -547,7 +548,16 @@ Ext4DirectoryResult Ext4Reader::read_directory(std::uint32_t inode) const {
 
   Ext4DirectoryResult result;
   std::size_t cursor = 0;
+  const bool indexed_directory = (node.flags & kInodeFlagIndex) != 0;
   while (cursor < data.bytes.size()) {
+    // Linux ext4 treats logical block zero of an indexed directory as the
+    // dx root, not as a normal directory-entry leaf. Its ".." dirent spans
+    // the block and the dx root payload occupies that record's slack area.
+    // Skip the complete root block before scanning leaf dirents.
+    if (indexed_directory && cursor == 0) {
+      cursor += std::min<std::size_t>(info_.block_size, data.bytes.size());
+      continue;
+    }
     const std::size_t block_remaining =
         info_.block_size - (cursor % info_.block_size);
     if (block_remaining < 8) {
