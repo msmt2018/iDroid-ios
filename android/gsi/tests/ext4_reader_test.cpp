@@ -333,6 +333,7 @@ void test_enumerates_htree_indexed_directory_leaf_blocks() {
 
   image.write32(root_inode + 4, 2U * kBlockSize);
   image.write32(root_inode + 0x20, 0x00080000U | 0x00001000U);
+  image.write16(root_inode + 0x38, 3);
   image.write16(root_inode + 0x2A, 1);
   image.write16(root_inode + 0x2C, 4);
   image.write16(root_inode + 0x2E, 0);
