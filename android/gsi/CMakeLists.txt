@@ -16,6 +16,7 @@ add_library(zerodroid_gsi_contract STATIC
   src/vintf_compatibility_checker.cpp
   src/vintf_model_parser.cpp
   src/guest_filesystem_image_probe.cpp
+  src/erofs_reader.cpp
   src/sparse_image.cpp
   src/zip_archive.cpp
   src/zlib_raw_deflate_decoder.cpp
@@ -102,6 +103,17 @@ if(BUILD_TESTING)
     PRIVATE -Wall -Wextra -Wpedantic -Werror
   )
   add_test(NAME guest_filesystem_image_probe_test COMMAND guest_filesystem_image_probe_test)
+
+  add_executable(erofs_reader_test
+    tests/erofs_reader_test.cpp
+  )
+  target_link_libraries(erofs_reader_test
+    PRIVATE zerodroid_gsi_contract
+  )
+  target_compile_options(erofs_reader_test
+    PRIVATE -Wall -Wextra -Wpedantic -Werror
+  )
+  add_test(NAME erofs_reader_test COMMAND erofs_reader_test)
 
   add_executable(sparse_image_test
     tests/sparse_image_test.cpp
