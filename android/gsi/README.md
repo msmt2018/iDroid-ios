@@ -90,3 +90,18 @@ intersection policy; it does not yet implement the complete Android libvintf
 matching rules, kernel-level requirements, XML schema validation, or
 compatibility-matrix level semantics. Do not use this report alone as proof
 that an arbitrary GSI is bootable.
+
+## Read-only filesystem image probing
+
+`GuestFilesystemImageProbe` recognizes ext4 and EROFS by reading their
+superblocks through the `GuestImageSource` random-access interface. It checks
+the filesystem magic, supported block-size range, non-zero block count,
+64-bit ext4 block-count feature, arithmetic overflow, configured maximum
+filesystem size, and that the declared filesystem extent fits inside the image.
+No host mount, write operation, or privileged filesystem access is performed.
+
+This is image identification and superblock sanity checking only. It does not
+provide directory traversal, inode decoding, extents, compression, encryption,
+verity, or file reads. A separate read-only filesystem implementation is
+required before the runtime can inspect build properties or VINTF files inside
+ext4/EROFS images.
