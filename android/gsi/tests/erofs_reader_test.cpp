@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -34,6 +36,10 @@ class MemoryImage final : public zerodroid::gsi::GuestImageSource {
   void write64(std::size_t offset, std::uint64_t value) {
     write32(offset, static_cast<std::uint32_t>(value));
     write32(offset + 4, static_cast<std::uint32_t>(value >> 32U));
+  }
+
+  void write_string(std::size_t offset, std::string_view value) {
+    std::memcpy(bytes.data() + offset, value.data(), value.size());
   }
   std::vector<std::uint8_t> bytes;
 };
