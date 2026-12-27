@@ -12,7 +12,7 @@ class FakeBackend final : public GuestSystemBackend {
   BackendResult quiesce() noexcept override { return quiesce_ok ? BackendResult::ok() : BackendResult::fail("quiesce"); }
   BackendResult stop() noexcept override { if (!stop_ok) return BackendResult::fail("stop"); running = false; return BackendResult::ok(); }
   bool verify_stopped() const noexcept override { return !running; }
-  BackendResult start() noexcept override { if (!start_ok) return BackendResult::fail("start"); running = true; return BackendResult::ok(); }
+  BackendResult start() noexcept override { running = true; if (!start_ok) return BackendResult::fail("start"); return BackendResult::ok(); }
   BackendResult await_ready() noexcept override { return ready_ok ? BackendResult::ok() : BackendResult::fail("ready"); }
   GuestSystemMode mode_;
   bool available_ = true, running = false, prepare_ok = true, quiesce_ok = true;
@@ -39,7 +39,7 @@ void test_start_failure_restores() {
   GuestSystemCoordinator coordinator(ios, android, GuestSystemMode::kIos);
   const auto result = coordinator.select(GuestSystemMode::kAndroid);
   assert(!result.success && result.snapshot.active == GuestSystemMode::kIos);
-  assert(ios.running && result.snapshot.phase == TransitionPhase::kStable);
+  assert(!android.running && ios.running && result.snapshot.phase == TransitionPhase::kStable);
 }
 void test_not_ready_cleanup_then_restore() {
   FakeBackend ios(GuestSystemMode::kIos), android(GuestSystemMode::kAndroid);
