@@ -162,8 +162,8 @@ The reader deliberately rejects images requiring journal recovery, metadata
 or GDT checksums, meta_bg descriptor placement, bigalloc, inline data,
 encryption, fs-verity, orphan-file recovery, MMP, and unknown incompatible or
 read-only-compatible features. It requires extent-based inode mapping and
-does not follow symlinks. Directory indexing metadata is not interpreted as a
-separate htree; entries are decoded conservatively as ext4 directory records.
+does not follow symlinks. Htree-indexed directories are rejected explicitly; ordinary ext4 directory
+records are decoded conservatively.
 This implementation does not verify ext4 metadata checksums and therefore
 refuses checksum-enabled images rather than treating unchecked metadata as
 trusted. It does not mount or modify the image.
