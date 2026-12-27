@@ -110,6 +110,8 @@ class Ext4Reader final {
   std::uint32_t first_data_block_ = 0;
   std::uint32_t descriptor_table_block_ = 0;
   bool has_64bit_ = false;
+  bool metadata_csum_ = false;
+  std::uint32_t checksum_seed_ = 0;
   bool opened_ = false;
 };
 
