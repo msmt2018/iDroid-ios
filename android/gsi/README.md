@@ -146,3 +146,29 @@ The EROFS on-disk layout follows the EROFS project's Core On-disk Format and
 Linux `fs/erofs/erofs_fs.h`; the current parser intentionally supports only
 the documented core subset. A successful metadata read is not a bootability
 or official-image provenance guarantee.
+
+## Read-only ext4 reader
+
+`Ext4Reader` reads the primary ext4 superblock, group descriptor table,
+inode table records, extent trees, directory entries, and bounded regular-file
+contents through `GuestImageSource`. It supports extent-based files, 32-bit
+and 64-bit block addresses, flex_bg inode-table locations, directory
+enumeration, and absolute-path lookup. `Ext4MetadataSource` adapts it to
+`GsiMetadataSource`; the native test fixture exercises
+`GsiImageAnalyzer` against build properties and VINTF metadata stored inside
+an ext4 image.
+
+The reader deliberately rejects images requiring journal recovery, metadata
+or GDT checksums, meta_bg descriptor placement, bigalloc, inline data,
+encryption, fs-verity, orphan-file recovery, MMP, and unknown incompatible or
+read-only-compatible features. It requires extent-based inode mapping and
+does not follow symlinks. Directory indexing metadata is not interpreted as a
+separate htree; entries are decoded conservatively as ext4 directory records.
+This implementation does not verify ext4 metadata checksums and therefore
+refuses checksum-enabled images rather than treating unchecked metadata as
+trusted. It does not mount or modify the image.
+
+The ext4 layout is based on the Linux kernel ext4 on-disk documentation and
+upstream `fs/ext4/ext4.h` / `fs/ext4/ext4_extents.h` structures. The reader is
+a bounded metadata extraction primitive, not a full ext4 implementation or a
+proof that an image is safe or bootable.
