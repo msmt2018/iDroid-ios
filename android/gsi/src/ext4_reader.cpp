@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "zerodroid/gsi/ext4_reader.h"
+#include "zerodroid/gsi/crc32c.h"
 
 #include <algorithm>
 #include <array>
@@ -21,12 +22,13 @@ constexpr std::uint32_t kIncompatExtents = 0x0040;
 constexpr std::uint32_t kIncompat64Bit = 0x0080;
 constexpr std::uint32_t kIncompatMmp = 0x0100;
 constexpr std::uint32_t kIncompatFlexBg = 0x0200;
+constexpr std::uint32_t kIncompatCsumSeed = 0x2000;
 constexpr std::uint32_t kIncompatEaInode = 0x0400;
 constexpr std::uint32_t kIncompatInlineData = 0x8000;
 constexpr std::uint32_t kIncompatEncrypt = 0x10000;
 constexpr std::uint32_t kIncompatCasefold = 0x20000;
 constexpr std::uint32_t kSupportedIncompat =
-    kIncompatFiletype | kIncompatExtents | kIncompat64Bit | kIncompatFlexBg;
+    kIncompatFiletype | kIncompatExtents | kIncompat64Bit | kIncompatFlexBg |\n    kIncompatCsumSeed;
 constexpr std::uint32_t kRoCompatSparseSuper = 0x0001;
 constexpr std::uint32_t kRoCompatLargeFile = 0x0002;
 constexpr std::uint32_t kRoCompatBtreeDir = 0x0004;
@@ -37,7 +39,7 @@ constexpr std::uint32_t kRoCompatGdtCsum = 0x0010;
 constexpr std::uint32_t kRoCompatBigalloc = 0x0200;
 constexpr std::uint32_t kRoCompatMetadataCsum = 0x0400;
 constexpr std::uint32_t kRoCompatVerity = 0x0800;
-constexpr std::uint32_t kRoCompatOrphanPresent = 0x1000;
+constexpr std::uint32_t kRoCompatOrphanPresent = 0x1000;\nconstexpr std::uint32_t kCreatorOsLinux = 0;\nconstexpr std::uint8_t kCsumTypeCrc32c = 1;
 constexpr std::uint32_t kSupportedRoCompat =
     kRoCompatSparseSuper | kRoCompatLargeFile | kRoCompatBtreeDir |
     kRoCompatHugeFile | kRoCompatDirNlink | kRoCompatExtraIsize;
@@ -60,7 +62,7 @@ std::uint32_t u32(const std::uint8_t* p, std::size_t o) noexcept {
          (static_cast<std::uint32_t>(p[o + 3]) << 24U);
 }
 
-bool range_ok(std::uint64_t offset, std::uint64_t length,
+std::uint32_t crc32c_u32(std::uint32_t crc, std::uint32_t value) noexcept {\n  std::array<std::uint8_t, 4> bytes{\n      static_cast<std::uint8_t>(value),\n      static_cast<std::uint8_t>(value >> 8U),\n      static_cast<std::uint8_t>(value >> 16U),\n      static_cast<std::uint8_t>(value >> 24U)};\n  return crc32c(crc, bytes.data(), bytes.size());\n}\n\nbool range_ok(std::uint64_t offset, std::uint64_t length,
               std::uint64_t total) noexcept {
   return offset <= total && length <= total - offset;
 }
@@ -163,6 +165,35 @@ Ext4OpenResult Ext4Reader::open() {
   }
 
   const std::uint32_t incompat = u32(sb.data(), 0x60);
+  const std::uint32_t ro_compat = u32(sb.data(), 0x64);
+  const bool metadata_csum = (ro_compat & kRoCompatMetadataCsum) != 0;
+  if ((incompat & kIncompatCsumSeed) != 0 && !metadata_csum) {
+    info_.error = "ext4 checksum-seed feature requires metadata_csum";
+    return info_;
+  }
+  if (metadata_csum) {
+    if (sb[0x175] != kCsumTypeCrc32c) {
+      info_.error = "ext4 metadata checksum algorithm is unsupported";
+      return info_;
+    }
+    const std::uint32_t expected = u32(sb.data(), 0x3FC);
+    const std::uint32_t actual =
+        crc32c(0xFFFFFFFFU, sb.data(), 0x3FC);
+    if (actual != expected) {
+      info_.error = "ext4 superblock metadata checksum mismatch";
+      return info_;
+    }
+    if (u32(sb.data(), 0x48) != kCreatorOsLinux) {
+      info_.error = "ext4 metadata checksum creator OS is unsupported";
+      return info_;
+    }
+    checksum_seed_ = (incompat & kIncompatCsumSeed) != 0
+                         ? u32(sb.data(), 0x270)
+                         : crc32c(0xFFFFFFFFU, sb.data() + 0x68, 16);
+  } else {
+    checksum_seed_ = 0;
+  }
+  metadata_csum_ = metadata_csum;
   if ((incompat & kIncompatRecover) != 0) {
     info_.error = "ext4 journal recovery is required; refusing raw metadata reads";
     return info_;
@@ -186,11 +217,9 @@ Ext4OpenResult Ext4Reader::open() {
     return info_;
   }
 
-  const std::uint32_t ro_compat = u32(sb.data(), 0x64);
   if ((ro_compat & (kRoCompatGdtCsum | kRoCompatBigalloc |
-                   kRoCompatMetadataCsum | kRoCompatVerity |
-                   kRoCompatOrphanPresent)) != 0 ||
-      (ro_compat & ~kSupportedRoCompat) != 0) {
+                   kRoCompatVerity | kRoCompatOrphanPresent)) != 0 ||
+      (ro_compat & ~(kSupportedRoCompat | kRoCompatMetadataCsum)) != 0) {
     info_.error = "ext4 image uses unsupported read-only-compatible features";
     return info_;
   }
@@ -299,6 +328,19 @@ bool Ext4Reader::read_inode(std::uint32_t inode,
     if (error.empty()) error = "Unable to read ext4 group descriptor";
     return false;
   }
+  if (metadata_csum_) {
+    const std::uint16_t stored = u16(descriptor.data(), 0x1E);
+    std::vector<std::uint8_t> checksum_bytes = descriptor;
+    checksum_bytes[0x1E] = 0;
+    checksum_bytes[0x1F] = 0;
+    std::uint32_t checksum = crc32c_u32(checksum_seed_, group);
+    checksum = crc32c(checksum, checksum_bytes.data(),
+                      checksum_bytes.size());
+    if (static_cast<std::uint16_t>(checksum) != stored) {
+      error = "ext4 group descriptor metadata checksum mismatch";
+      return false;
+    }
+  }
   std::uint64_t inode_table_block = u32(descriptor.data(), 8);
   if (has_64bit_) {
     inode_table_block |= static_cast<std::uint64_t>(
@@ -324,6 +366,36 @@ bool Ext4Reader::read_inode(std::uint32_t inode,
   if (!source_.read_at(inode_offset, raw.data(), raw.size(), error)) {
     if (error.empty()) error = "Unable to read ext4 inode record";
     return false;
+  }
+  if (metadata_csum_) {
+    if (raw.size() < 128) {
+      error = "ext4 inode is too small for metadata checksum fields";
+      return false;
+    }
+    const std::uint16_t stored_low = u16(raw.data(), 0x7C);
+    const std::uint16_t extra_isize =
+        raw.size() >= 130 ? u16(raw.data(), 0x80) : 0;
+    const bool has_high = raw.size() >= 132 && extra_isize >= 4;
+    const std::uint16_t stored_high =
+        has_high ? u16(raw.data(), 0x82) : 0;
+    std::vector<std::uint8_t> checksum_bytes = raw;
+    checksum_bytes[0x7C] = 0;
+    checksum_bytes[0x7D] = 0;
+    if (has_high) {
+      checksum_bytes[0x82] = 0;
+      checksum_bytes[0x83] = 0;
+    }
+    std::uint32_t checksum = crc32c_u32(checksum_seed_, inode);
+    checksum = crc32c_u32(checksum, u32(raw.data(), 0x64));
+    checksum = crc32c(checksum, checksum_bytes.data(),
+                      checksum_bytes.size());
+    const std::uint32_t stored =
+        static_cast<std::uint32_t>(stored_low) |
+        (static_cast<std::uint32_t>(stored_high) << 16U);
+    if ((has_high ? checksum : (checksum & 0xFFFFU)) != stored) {
+      error = "ext4 inode metadata checksum mismatch";
+      return false;
+    }
   }
   return true;
 }
