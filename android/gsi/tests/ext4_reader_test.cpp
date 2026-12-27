@@ -216,6 +216,56 @@ void test_reads_extent_tree_with_external_leaf() {
   assert(std::string(file.bytes.begin(), file.bytes.end()) == "tree!");
 }
 
+void test_enumerates_htree_indexed_directory_leaf_blocks() {
+  auto image = make_basic_image();
+  const std::size_t root_inode = kInodeTable + 1U * 128U;
+  const std::size_t file_inode = kInodeTable + 2U * 128U;
+
+  image.write32(root_inode + 4, 2U * kBlockSize);
+  image.write32(root_inode + 0x20, 0x00080000U | 0x00001000U);
+  image.write16(root_inode + 0x2A, 1);
+  image.write16(root_inode + 0x2C, 4);
+  image.write16(root_inode + 0x2E, 0);
+  image.write16(root_inode + 0x38, 2);
+
+  image.write32(file_inode + 0x3C, 10);
+  image.write_string(10 * kBlockSize, "hello");
+
+  const std::size_t root = 8 * kBlockSize;
+  image.write32(root, 2);
+  image.write16(root + 4, 12);
+  image.bytes[root + 6] = 1;
+  image.bytes[root + 7] = 2;
+  image.write_string(root + 8, ".");
+  image.write32(root + 12, 2);
+  image.write16(root + 16, static_cast<std::uint16_t>(kBlockSize - 12));
+  image.bytes[root + 18] = 2;
+  image.bytes[root + 19] = 2;
+  image.write_string(root + 20, "..");
+
+  image.write32(root + 24, 0);
+  image.bytes[root + 28] = 1;
+  image.bytes[root + 29] = 8;
+  image.bytes[root + 30] = 0;
+  image.bytes[root + 31] = 0;
+  image.write16(root + 32, 123);
+  image.write16(root + 34, 1);
+  image.write32(root + 36, 0);
+  image.write32(root + 40, 1);
+
+  write_directory(image, 9, {{3, 1, "build.prop"}});
+
+  Ext4Reader reader(image);
+  assert(reader.open().valid);
+  const auto directory = reader.read_directory(2);
+  assert(directory.success);
+  assert(directory.entries.size() == 1);
+  assert(directory.entries.front().name == "build.prop");
+  const auto file = reader.read_file("/build.prop", 16);
+  assert(file.success);
+  assert(std::string(file.bytes.begin(), file.bytes.end()) == "hello");
+}
+
 void test_analyzer_reads_metadata_from_ext4_image() {
   auto image = make_android_metadata_image();
   Ext4Reader reader(image);
@@ -265,6 +315,7 @@ int main() {
   test_reads_flat_extent_file_by_absolute_path();
   test_reads_extent_tree_with_external_leaf();
   test_analyzer_reads_metadata_from_ext4_image();
+  test_enumerates_htree_indexed_directory_leaf_blocks();
   test_rejects_journal_recovery_and_metadata_checksums();
   test_rejects_directory_record_outside_block();
   test_rejects_non_absolute_and_parent_paths();
