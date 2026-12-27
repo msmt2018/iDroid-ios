@@ -51,7 +51,8 @@ class GuestSystemCoordinator final {
   [[nodiscard]] TransitionResult finish_failure(TransitionError error, std::string detail) noexcept;
   GuestSystemBackend& ios_backend_;
   GuestSystemBackend& android_backend_;
-  mutable std::mutex mutex_;
+  std::mutex transition_mutex_;
+  mutable std::mutex state_mutex_;
   GuestSystemSnapshot state_;
 };
 [[nodiscard]] std::string_view to_string(GuestSystemMode mode) noexcept;
