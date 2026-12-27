@@ -73,3 +73,20 @@ cryptographically prove that an artifact is an official GSI. Distribution,
 image provenance, filesystem format, partition identity, and SHA-256 must be
 established by separate import and verification stages. Do not copy caller
 provided boolean claims into the validated descriptor.
+
+## Framework and device VINTF compatibility
+
+`VintfCompatibilityChecker` compares normalized framework compatibility-matrix
+requirements against normalized device-manifest HAL declarations. It checks
+HAL package names, transport formats, declared versions, interfaces, and
+required instances. Missing optional HAL requirements are reported as
+non-blocking; missing required HAL capabilities block compatibility.
+
+The checker accepts normalized C++ models rather than parsing XML itself.
+A platform metadata adapter must first parse and validate the framework
+compatibility matrix and the virtual device manifest, then construct these
+models. The checker currently implements a conservative exact-version
+intersection policy; it does not yet implement the complete Android libvintf
+matching rules, kernel-level requirements, XML schema validation, or
+compatibility-matrix level semantics. Do not use this report alone as proof
+that an arbitrary GSI is bootable.
