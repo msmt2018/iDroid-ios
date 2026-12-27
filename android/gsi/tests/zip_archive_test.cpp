@@ -153,7 +153,7 @@ void test_local_crc_mismatch_is_rejected_during_parse() {
   assert(!parsed.ok());
 }
 
-void test_duplicate_member_path_is_rejected() {
+void test_unsupported_central_method_is_rejected() {
   auto bytes = make_zip("system.img", "payload");
   const std::size_t eocd = bytes.size() - 22;
   const std::uint32_t central_offset =
