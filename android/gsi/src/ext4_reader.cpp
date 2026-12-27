@@ -59,11 +59,6 @@ std::uint32_t u32(const std::uint8_t* p, std::size_t o) noexcept {
          (static_cast<std::uint32_t>(p[o + 3]) << 24U);
 }
 
-std::uint64_t u64(const std::uint8_t* p, std::size_t o) noexcept {
-  return static_cast<std::uint64_t>(u32(p, o)) |
-         (static_cast<std::uint64_t>(u32(p, o + 4)) << 32U);
-}
-
 bool range_ok(std::uint64_t offset, std::uint64_t length,
               std::uint64_t total) noexcept {
   return offset <= total && length <= total - offset;
