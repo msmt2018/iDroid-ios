@@ -180,6 +180,10 @@ Ext4OpenResult Ext4Reader::open() {
     info_.error = "ext4 image does not advertise extent-based block mapping";
     return info_;
   }
+  if ((incompat & kIncompatFiletype) == 0) {
+    info_.error = "ext4 directory file-type encoding is not enabled";
+    return info_;
+  }
 
   const std::uint32_t ro_compat = u32(sb.data(), 0x64);
   if ((ro_compat & (kRoCompatGdtCsum | kRoCompatBigalloc |
@@ -231,8 +235,12 @@ Ext4OpenResult Ext4Reader::open() {
   const std::uint64_t groups =
       data_blocks / blocks_per_group +
       (data_blocks % blocks_per_group == 0 ? 0ULL : 1ULL);
-  if (groups == 0 || groups > std::numeric_limits<std::uint32_t>::max()) {
-    info_.error = "ext4 block group count is invalid";
+  const std::uint64_t inode_groups =
+      static_cast<std::uint64_t>(inode_count) / inodes_per_group +
+      (inode_count % inodes_per_group == 0 ? 0ULL : 1ULL);
+  if (groups == 0 || groups > std::numeric_limits<std::uint32_t>::max() ||
+      inode_groups > groups) {
+    info_.error = "ext4 block or inode group count is invalid";
     return info_;
   }
   const std::uint64_t descriptor_offset =
@@ -546,7 +554,11 @@ Ext4DirectoryResult Ext4Reader::read_directory(std::uint32_t inode) const {
     }
     const std::uint8_t* entry = data.bytes.data() + cursor;
     const std::uint32_t child_inode = u32(entry, 0);
-    const std::uint16_t record_length = u16(entry, 4);
+    const std::uint16_t encoded_record_length = u16(entry, 4);
+    const std::uint32_t record_length =
+        encoded_record_length == 0 && info_.block_size == 65536U
+            ? 65536U
+            : encoded_record_length;
     const std::uint8_t name_length = entry[6];
     const std::uint8_t file_type = entry[7];
     if (record_length < 8 || (record_length & 3U) != 0 ||
