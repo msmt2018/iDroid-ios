@@ -606,9 +606,19 @@ bool Ext4Reader::map_file_block(const std::uint8_t* inode_block,
       const std::uint32_t generation = u32(inode_block, 0x3CU);
       std::uint32_t inode_seed = crc32c_u32(checksum_seed_, inode_number);
       inode_seed = crc32c_u32(inode_seed, generation);
-      const std::uint32_t expected = u32(external.data(), info_.block_size - 4U);
-      const std::uint32_t actual = crc32c(
-          inode_seed, external.data(), info_.block_size - 4U);
+      const std::uint16_t extent_maximum = u16(external.data(), 4);
+      const std::size_t checksum_offset =
+          kExtentHeaderSize +
+          static_cast<std::size_t>(extent_maximum) * kExtentRecordSize;
+      if (extent_maximum == 0 ||
+          !range_ok(checksum_offset, sizeof(std::uint32_t),
+                    info_.block_size)) {
+        error = "ext4 extent-tree checksum tail is outside its block";
+        return false;
+      }
+      const std::uint32_t expected = u32(external.data(), checksum_offset);
+      const std::uint32_t actual =
+          crc32c(inode_seed, external.data(), checksum_offset);
       if (actual != expected) {
         error = "ext4 extent-tree block metadata checksum mismatch";
         return false;
