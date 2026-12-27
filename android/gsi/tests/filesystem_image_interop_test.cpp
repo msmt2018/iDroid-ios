@@ -73,6 +73,15 @@ int main(int argc, char** argv) {
   if (!image.error().empty()) return fail(image.error());
 
   constexpr std::size_t kMaximumBuildPropertyBytes = 64U * 1024U;
+  constexpr std::size_t kMultiBlockFileSize = 20037U;
+  const auto validate_multi_block_file = [](const std::vector<std::uint8_t>& bytes) {
+    if (bytes.size() != kMultiBlockFileSize) return false;
+    for (std::size_t i = 0; i < bytes.size(); ++i) {
+      const auto expected = static_cast<std::uint8_t>((i * 31U + 7U) & 0xFFU);
+      if (bytes[i] != expected) return false;
+    }
+    return true;
+  };
   if (format == "ext4") {
     zerodroid::gsi::Ext4Reader reader(image);
     const auto opened = reader.open();
@@ -94,6 +103,13 @@ int main(int argc, char** argv) {
         !analysis.gsi_compatibility_indicated) {
       return fail("ext4 GSI metadata analysis failed");
     }
+    const auto multi_block = reader.read_file(
+        "/system/etc/interop/nested/multi-block.bin", kMultiBlockFileSize);
+    if (!multi_block.success ||
+        !validate_multi_block_file(multi_block.bytes)) {
+      return fail("ext4 multi-block nested file read/contents validation failed: " +
+                  multi_block.error);
+    }
   } else if (format == "erofs") {
     zerodroid::gsi::ErofsReader reader(image);
     const auto opened = reader.open();
@@ -113,6 +129,13 @@ int main(int argc, char** argv) {
     if (!analysis.errors.empty() || analysis.release.api_level != 34 ||
         !analysis.gsi_compatibility_indicated) {
       return fail("EROFS GSI metadata analysis failed");
+    }
+    const auto multi_block = reader.read_file(
+        "/system/etc/interop/nested/multi-block.bin", kMultiBlockFileSize);
+    if (!multi_block.success ||
+        !validate_multi_block_file(multi_block.bytes)) {
+      return fail("EROFS multi-block nested file read/contents validation failed: " +
+                  multi_block.error);
     }
   } else {
     return fail("unsupported filesystem format: " + format);
