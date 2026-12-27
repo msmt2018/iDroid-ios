@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "zerodroid/gsi/erofs_reader.h"
+#include "zerodroid/gsi/crc32c.h"
 
 #include <cassert>
 #include <cstdint>
@@ -80,6 +81,27 @@ MemoryImage make_image() {
   image.bytes[kDirectoryData + 11] = 0;
   std::memcpy(image.bytes.data() + kDirectoryData + 12, "build.prop", 10);
   return image;
+}
+
+void finalize_erofs_superblock_checksum(MemoryImage& image) {
+  image.write32(1024 + 8, 0x00000001U);
+  image.write32(1024 + 4, 0);
+  const std::uint32_t checksum = zerodroid::gsi::crc32c(
+      0x5045B54AU, image.bytes.data() + 1024 + 8, kBlock - 8U);
+  image.write32(1024 + 4, checksum);
+}
+
+void test_verifies_compatible_superblock_checksum() {
+  auto image = make_image();
+  finalize_erofs_superblock_checksum(image);
+  zerodroid::gsi::ErofsReader reader(image);
+  assert(reader.open().valid);
+
+  image.bytes[1024 + 256] ^= 0x40U;
+  zerodroid::gsi::ErofsReader corrupted(image);
+  const auto opened = corrupted.open();
+  assert(!opened.valid);
+  assert(opened.error.find("checksum mismatch") != std::string::npos);
 }
 
 void test_open_and_read_flat_file_by_path() {
@@ -256,6 +278,7 @@ void test_metadata_source_adapts_reader() {
 
 int main() {
   test_open_and_read_flat_file_by_path();
+  test_verifies_compatible_superblock_checksum();
   test_rejects_compressed_and_chunked_inode_layouts();
   test_rejects_incompatible_superblock_features();
   test_rejects_invalid_root_and_truncated_image();
