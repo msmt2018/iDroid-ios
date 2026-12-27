@@ -192,15 +192,22 @@ std::uint32_t test_crc32c_u32(std::uint32_t crc, std::uint32_t value) {
   return zerodroid::gsi::crc32c(crc, bytes, sizeof(bytes));
 }
 
-void finalize_metadata_csum_image(MemoryImage& image) {
+void finalize_metadata_csum_image(MemoryImage& image,\n                                  bool explicit_checksum_seed = false) {
   constexpr std::uint32_t seed_start = 0xFFFFFFFFU;
   image.write32(kSuper + 0x64, 0x0001U | 0x0400U);
+  if (explicit_checksum_seed) {
+    image.write32(kSuper + 0x60, 0x0002U | 0x0040U | 0x2000U);
+    image.write32(kSuper + 0x270, 0x12345678U);
+  }
   for (std::size_t i = 0; i < 16; ++i) {
     image.bytes[kSuper + 0x68 + i] = static_cast<std::uint8_t>(i + 1U);
   }
   image.bytes[kSuper + 0x175] = 1;
   const std::uint32_t seed =
-      zerodroid::gsi::crc32c(seed_start, image.bytes.data() + kSuper + 0x68, 16);
+      explicit_checksum_seed
+          ? 0x12345678U
+          : zerodroid::gsi::crc32c(seed_start,
+                                   image.bytes.data() + kSuper + 0x68, 16);
 
   image.write16(kGroupDescriptor + 0x1E, 0);
   std::uint32_t descriptor_crc = test_crc32c_u32(seed, 0);
@@ -234,14 +241,14 @@ void finalize_metadata_csum_image(MemoryImage& image) {
                                        0x3FC));
 }
 
-MemoryImage make_metadata_csum_image() {
+MemoryImage make_metadata_csum_image(bool explicit_checksum_seed = false) {
   MemoryImage image(32 * kBlockSize);
   initialize_superblock(image);
   write_extent_inode(image, 2, 0040755, kBlockSize, 8);
   write_extent_inode(image, 3, 0100644, 5, 9);
   write_directory(image, 8, {{3, 1, "build.prop"}}, true);
   image.write_string(9 * kBlockSize, "hello");
-  finalize_metadata_csum_image(image);
+  finalize_metadata_csum_image(image, explicit_checksum_seed);
   return image;
 }
 
@@ -372,6 +379,14 @@ void test_verifies_metadata_csum_superblock_gdt_inode_and_directory() {
   const auto file = reader.read_file("/build.prop", 16);
   assert(file.success);
   assert(std::string(file.bytes.begin(), file.bytes.end()) == "hello");
+
+  auto explicit_seed_image = make_metadata_csum_image(true);
+  Ext4Reader explicit_seed_reader(explicit_seed_image);
+  assert(explicit_seed_reader.open().valid);
+  assert(explicit_seed_reader.read_directory(2).success);
+  const auto explicit_seed_file =
+      explicit_seed_reader.read_file("/build.prop", 16);
+  assert(explicit_seed_file.success);
 
   auto bad_super = make_metadata_csum_image();
   bad_super.bytes[kSuper + 0x78] ^= 0x01U;
