@@ -192,7 +192,8 @@ std::uint32_t test_crc32c_u32(std::uint32_t crc, std::uint32_t value) {
   return zerodroid::gsi::crc32c(crc, bytes, sizeof(bytes));
 }
 
-void finalize_metadata_csum_image(MemoryImage& image,\n                                  bool explicit_checksum_seed = false) {
+void finalize_metadata_csum_image(MemoryImage& image,
+                                  bool explicit_checksum_seed = false) {
   constexpr std::uint32_t seed_start = 0xFFFFFFFFU;
   image.write32(kSuper + 0x64, 0x0001U | 0x0400U);
   if (explicit_checksum_seed) {
@@ -439,7 +440,8 @@ int main() {
   test_reads_extent_tree_with_external_leaf();
   test_analyzer_reads_metadata_from_ext4_image();
   test_enumerates_htree_indexed_directory_leaf_blocks();
-  test_rejects_journal_recovery();\n  test_verifies_metadata_csum_superblock_gdt_inode_and_directory();
+  test_rejects_journal_recovery();
+  test_verifies_metadata_csum_superblock_gdt_inode_and_directory();
   test_rejects_directory_record_outside_block();
   test_rejects_non_absolute_and_parent_paths();
   return 0;
