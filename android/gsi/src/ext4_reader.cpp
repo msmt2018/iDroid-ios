@@ -193,8 +193,10 @@ Ext4OpenResult Ext4Reader::open() {
     info_.error = "ext4 image uses unsupported read-only-compatible features";
     return info_;
   }
-  if ((u16(sb.data(), 0x3A) & 0x0002U) != 0) {
-    info_.error = "ext4 filesystem state records filesystem errors";
+  const std::uint16_t filesystem_state = u16(sb.data(), 0x3A);
+  if ((filesystem_state & 0x0001U) == 0 ||
+      (filesystem_state & 0x0002U) != 0) {
+    info_.error = "ext4 filesystem is not marked clean";
     return info_;
   }
 
@@ -214,7 +216,8 @@ Ext4OpenResult Ext4Reader::open() {
 
   if (block_count == 0 || inode_count < kRootInode ||
       blocks_per_group == 0 || inodes_per_group == 0 ||
-      first_data_block > 1 || inode_size < 128 ||
+      first_data_block != (block_size == 1024U ? 1U : 0U) ||
+      inode_size < 128 ||
       inode_size > block_size || (inode_size & (inode_size - 1U)) != 0 ||
       descriptor_size < (has_64bit_ ? 64U : 32U) ||
       descriptor_size > block_size || (descriptor_size % 8U) != 0) {
