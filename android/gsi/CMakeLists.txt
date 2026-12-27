@@ -11,6 +11,7 @@ find_package(ZLIB REQUIRED)
 
 add_library(zerodroid_gsi_contract STATIC
   src/gsi_image_descriptor.cpp
+  src/gsi_image_analyzer.cpp
   src/sparse_image.cpp
   src/zip_archive.cpp
   src/zlib_raw_deflate_decoder.cpp
@@ -42,6 +43,17 @@ if(BUILD_TESTING)
     PRIVATE -Wall -Wextra -Wpedantic -Werror
   )
   add_test(NAME gsi_image_descriptor_test COMMAND gsi_image_descriptor_test)
+
+  add_executable(gsi_image_analyzer_test
+    tests/gsi_image_analyzer_test.cpp
+  )
+  target_link_libraries(gsi_image_analyzer_test
+    PRIVATE zerodroid_gsi_contract
+  )
+  target_compile_options(gsi_image_analyzer_test
+    PRIVATE -Wall -Wextra -Wpedantic -Werror
+  )
+  add_test(NAME gsi_image_analyzer_test COMMAND gsi_image_analyzer_test)
 
   add_executable(sparse_image_test
     tests/sparse_image_test.cpp
