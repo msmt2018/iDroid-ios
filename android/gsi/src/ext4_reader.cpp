@@ -28,7 +28,8 @@ constexpr std::uint32_t kIncompatInlineData = 0x8000;
 constexpr std::uint32_t kIncompatEncrypt = 0x10000;
 constexpr std::uint32_t kIncompatCasefold = 0x20000;
 constexpr std::uint32_t kSupportedIncompat =
-    kIncompatFiletype | kIncompatExtents | kIncompat64Bit | kIncompatFlexBg |\n    kIncompatCsumSeed;
+    kIncompatFiletype | kIncompatExtents | kIncompat64Bit | kIncompatFlexBg |
+    kIncompatCsumSeed;
 constexpr std::uint32_t kRoCompatSparseSuper = 0x0001;
 constexpr std::uint32_t kRoCompatLargeFile = 0x0002;
 constexpr std::uint32_t kRoCompatBtreeDir = 0x0004;
