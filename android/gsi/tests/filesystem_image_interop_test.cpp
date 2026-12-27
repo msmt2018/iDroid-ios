@@ -135,7 +135,7 @@ int main(int argc, char** argv) {
     if (!multi_block.success ||
         !validate_multi_block_file(multi_block.bytes)) {
       std::uint64_t directory_nid = reader.info().root_nid;
-      for (const std::string_view component : {"system", "etc"}) {
+      for (const std::string_view component : {"system", "etc", "interop"}) {
         const auto listing = reader.read_directory(directory_nid);
         if (!listing.success) {
           std::cerr << "EROFS diagnostic directory read failed: "
