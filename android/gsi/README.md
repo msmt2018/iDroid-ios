@@ -147,7 +147,9 @@ superblock slots, compressed superblocks, non-core directory block sizing,
 compressed/chunk-based inode layouts, invalid offsets, unsafe path components,
 and configured size/count limit violations. It does not implement EROFS
 compression, chunk indexes, multi-device images, 48-bit addressing, metabox,
-symlink traversal, xattr decoding, or superblock checksum verification.
+symlink traversal, or xattr decoding. When `EROFS_FEATURE_COMPAT_SB_CHKSUM`
+is set, the reader verifies the superblock-block CRC32C using the Linux kernel
+seed and covered byte range; a mismatch is rejected.
 The reader is read-only and never mounts the image.
 
 The EROFS on-disk layout follows the EROFS project's Core On-disk Format and
