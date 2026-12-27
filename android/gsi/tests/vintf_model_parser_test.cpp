@@ -46,7 +46,7 @@ void test_parses_aidl_integer_version() {
       "<instance>default</instance></interface></hal></manifest>";
   const auto result = VintfModelParser().parse_device_manifest(xml);
   assert(result.valid);
-  assert(result.manifest.hals.front().versions.front() == VintfVersion{1, 0});
+  assert(result.manifest.hals.front().versions.front() == (VintfVersion{1, 0}));
 }
 
 void test_optional_framework_hal_is_preserved() {
