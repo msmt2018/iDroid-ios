@@ -152,7 +152,7 @@ void test_rejects_data_outside_declared_filesystem_even_if_source_has_trailing_b
 void test_rejects_inline_tail_crossing_metadata_block() {
   auto image = make_image();
   const std::size_t inode = kMeta + 126U * 32U;
-  image.write16(inode, 0x0002);
+  image.write16(inode, 0x0004);
   image.write16(inode + 2, 1);
   image.write16(inode + 4, 0100644);
   image.write32(inode + 8, 32);
