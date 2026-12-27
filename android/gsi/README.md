@@ -123,3 +123,26 @@ cannot represent. AOSP VINTF supports richer version-range and matching
 semantics; rejecting those forms prevents a false-positive compatibility
 decision. This parser is not a replacement for Android `libvintf` or
 `assemble_vintf`, and successful parsing is not proof of bootability.
+
+
+## Read-only EROFS reader
+
+`ErofsReader` supports core-format EROFS images with 4 KiB-style power-of-two
+blocks, compact and extended inodes, inline xattr area skipping, flat-plain
+file data, flat-inline tail data, directory enumeration, and absolute-path
+lookup. `ErofsMetadataSource` adapts the reader to `GsiMetadataSource`, so
+`GsiImageAnalyzer` can inspect build properties and framework VINTF files
+directly from an opened EROFS image.
+
+The reader fails closed on incompatible superblock features, extended
+superblock slots, compressed superblocks, non-core directory block sizing,
+compressed/chunk-based inode layouts, invalid offsets, unsafe path components,
+and configured size/count limit violations. It does not implement EROFS
+compression, chunk indexes, multi-device images, 48-bit addressing, metabox,
+symlink traversal, xattr decoding, or superblock checksum verification.
+The reader is read-only and never mounts the image.
+
+The EROFS on-disk layout follows the EROFS project's Core On-disk Format and
+Linux `fs/erofs/erofs_fs.h`; the current parser intentionally supports only
+the documented core subset. A successful metadata read is not a bootability
+or official-image provenance guarantee.
