@@ -95,6 +95,7 @@ class Ext4Reader final {
                                 std::vector<std::uint8_t>& raw,
                                 std::string& error) const;
   [[nodiscard]] bool map_file_block(const std::uint8_t* inode_block,
+                                    std::uint32_t inode_number,
                                     std::uint32_t logical_block,
                                     std::uint64_t& physical_block,
                                     std::uint32_t& run_length,
