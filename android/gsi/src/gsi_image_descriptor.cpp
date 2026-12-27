@@ -106,10 +106,11 @@ ValidationReport GsiImageDescriptorValidator::validate(
               "The image does not expose readable Android build properties.");
   }
 
-  if (descriptor.release.major >= 9 && !descriptor.has_vintf_manifest) {
+  if (descriptor.release.major >= 9 &&
+      !descriptor.has_framework_vintf_metadata) {
     add_issue(report, ValidationSeverity::kError,
-              ValidationCode::kMissingVintfForTrebleRelease,
-              "Android 9 and later GSI profiles require VINTF metadata.");
+              ValidationCode::kMissingFrameworkVintfMetadata,
+              "Android 9 and later profiles require framework VINTF metadata.");
   }
 
   if (!descriptor.source_is_read_only) {
