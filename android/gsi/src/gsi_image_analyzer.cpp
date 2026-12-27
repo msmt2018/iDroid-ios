@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "zerodroid/gsi/gsi_image_analyzer.h"
+#include "zerodroid/gsi/vintf_metadata_validator.h"
 
 #include <algorithm>
 #include <charconv>
@@ -8,6 +9,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 namespace zerodroid::gsi {
@@ -97,29 +99,6 @@ bool contains_abi(std::string_view list, std::string_view expected) noexcept {
     cursor = end + 1;
   }
   return false;
-}
-
-bool has_xml_root(std::string_view document,
-                  std::string_view root_name) noexcept {
-  if (document.find("<!DOCTYPE") != std::string_view::npos ||
-      document.find("<!ENTITY") != std::string_view::npos) {
-    return false;
-  }
-  const std::size_t declaration = document.find("<?xml");
-  if (declaration != std::string_view::npos) {
-    const std::size_t declaration_end = document.find("?>", declaration);
-    if (declaration_end == std::string_view::npos) return false;
-    document.remove_prefix(declaration_end + 2);
-  }
-  const std::size_t root = document.find('<');
-  if (root == std::string_view::npos) return false;
-  document.remove_prefix(root + 1);
-  if (document.starts_with("?") || document.starts_with("!")) return false;
-  if (!document.starts_with(root_name)) return false;
-  const std::size_t boundary = root_name.size();
-  return document.size() > boundary &&
-         (std::isspace(static_cast<unsigned char>(document[boundary])) != 0 ||
-          document[boundary] == '>');
 }
 
 void add_evidence(GsiImageAnalysis& result, ImageEvidenceKind kind,
@@ -266,7 +245,7 @@ GsiImageAnalysis GsiImageAnalyzer::analyze(
                "/system/system/etc/vintf/manifest.xml"},
       options_.maximum_vintf_file_bytes, manifest_error, manifest_path);
   const bool valid_manifest =
-      manifest.has_value() && has_xml_root(*manifest, "manifest");
+      manifest.has_value() && VintfMetadataValidator().validate(\n          *manifest, VintfDocumentKind::kManifest).valid;
   if (valid_manifest) {
     add_evidence(result, ImageEvidenceKind::kFrameworkVintfManifest,
                  manifest_path, "Framework VINTF manifest XML root verified");
@@ -279,7 +258,7 @@ GsiImageAnalysis GsiImageAnalyzer::analyze(
                "/system/system/etc/vintf/compatibility_matrix.xml"},
       options_.maximum_vintf_file_bytes, matrix_error, matrix_path);
   const bool valid_matrix =
-      matrix.has_value() && has_xml_root(*matrix, "compatibility-matrix");
+      matrix.has_value() && VintfMetadataValidator().validate(\n          *matrix, VintfDocumentKind::kCompatibilityMatrix).valid;
   if (valid_matrix) {
     add_evidence(result, ImageEvidenceKind::kFrameworkVintfMatrix,
                  matrix_path, "Framework VINTF compatibility matrix XML root verified");
