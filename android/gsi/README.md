@@ -105,3 +105,21 @@ provide directory traversal, inode decoding, extents, compression, encryption,
 verity, or file reads. A separate read-only filesystem implementation is
 required before the runtime can inspect build properties or VINTF files inside
 ext4/EROFS images.
+
+
+## VINTF XML to normalized models
+
+`VintfModelParser` converts bounded device-manifest and framework
+compatibility-matrix XML into the normalized models consumed by
+`VintfCompatibilityChecker`. It validates root type, HAL format, scalar names,
+versions, interfaces, instances, optional requirements, and configured count
+and text limits. AIDL integer versions are normalized to major/minor pairs
+with minor zero.
+
+This parser is deliberately conservative. It rejects version ranges,
+`regex-instance`, `fqname`, native HAL declarations with versions, duplicate
+attributes, unknown formats, and declarations the current normalized model
+cannot represent. AOSP VINTF supports richer version-range and matching
+semantics; rejecting those forms prevents a false-positive compatibility
+decision. This parser is not a replacement for Android `libvintf` or
+`assemble_vintf`, and successful parsing is not proof of bootability.
