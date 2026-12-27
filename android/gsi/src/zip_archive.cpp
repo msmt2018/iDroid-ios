@@ -372,7 +372,31 @@ ZipArchiveParseResult ZipArchive::open(
                                        data_offset}};
     }
 
-    local_ranges.emplace_back(local_offset, data_end);
+    std::uint64_t local_record_end = data_end;
+    if ((flags & kDataDescriptorFlag) != 0) {
+      std::array<std::uint8_t, 16> descriptor{};
+      const std::uint64_t available = central_offset - data_end;
+      const std::size_t descriptor_read =
+          static_cast<std::size_t>(std::min<std::uint64_t>(available, descriptor.size()));
+      if (descriptor_read < 12 ||
+          !read_exact(*archive.source_, data_end,
+                      std::span<std::uint8_t>(descriptor.data(), descriptor_read))) {
+        return {.error = ZipArchiveError{"Truncated ZIP data descriptor", data_end}};
+      }
+      std::size_t descriptor_offset = 0;
+      if (descriptor_read >= 16 && u32(descriptor.data()) == 0x08074b50U) {
+        descriptor_offset = 4;
+      }
+      if (descriptor_read < descriptor_offset + 12 ||
+          u32(descriptor.data() + descriptor_offset) != crc ||
+          u32(descriptor.data() + descriptor_offset + 4) != compressed ||
+          u32(descriptor.data() + descriptor_offset + 8) != uncompressed) {
+        return {.error = ZipArchiveError{"ZIP data descriptor disagrees with central directory",
+                                         data_end}};
+      }
+      local_record_end = data_end + descriptor_offset + 12;
+    }
+    local_ranges.emplace_back(local_offset, local_record_end);
 
     if (name == "system.img") {
       if (archive.system_image_index_.has_value()) {
