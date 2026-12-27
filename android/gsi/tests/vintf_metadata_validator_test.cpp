@@ -62,6 +62,12 @@ void test_rejects_multiple_roots_and_wrong_root() {
   assert(!wrong.valid);
 }
 
+void test_rejects_adjacent_attributes_without_whitespace() {
+  const auto result = VintfMetadataValidator().validate(
+      "<manifest a=\"1\"b=\"2\"/>", VintfDocumentKind::kManifest);
+  assert(!result.valid);
+}
+
 void test_enforces_depth_and_byte_limits() {
   zerodroid::gsi::VintfXmlLimits limits;
   limits.maximum_depth = 2;
@@ -84,6 +90,7 @@ int main() {
   test_rejects_duplicate_attributes();
   test_rejects_unknown_entities_and_dtd();
   test_rejects_multiple_roots_and_wrong_root();
+  test_rejects_adjacent_attributes_without_whitespace();
   test_enforces_depth_and_byte_limits();
   return 0;
 }
