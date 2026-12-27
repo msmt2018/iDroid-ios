@@ -59,19 +59,35 @@ TransitionResult GuestSystemCoordinator::select(GuestSystemMode target) noexcept
   state_.phase = TransitionPhase::kStartingTarget;
   result = next.start();
   if (!result.success) {
+    state_.phase = TransitionPhase::kRollingBackTarget;
+    const BackendResult stopped = next.stop();
+    if (!stopped.success) {
+      return finish_failure(TransitionError::kTargetStopFailed,
+                            "target start failed and partial target could not be stopped: " +
+                                stopped.detail);
+    }
+    if (!next.verify_stopped()) {
+      return finish_failure(TransitionError::kTargetStillRunning,
+                            "target start failed but target still owns live resources");
+    }
     state_.phase = TransitionPhase::kRestoringPrevious;
     const BackendResult restored = previous.start();
-    if (restored.success) {
-      const BackendResult ready = previous.await_ready();
-      if (ready.success) {
-        state_.phase = TransitionPhase::kStable;
-        state_.last_error = TransitionError::kTargetStartFailed;
-        state_.detail = result.detail;
-        ++state_.generation;
-        return TransitionResult{false, state_.last_error, state_};
-      }
+    if (!restored.success) {
+      return finish_failure(TransitionError::kRollbackFailed,
+                            "target start failed; previous backend restart failed: " +
+                                restored.detail);
     }
-    return finish_failure(TransitionError::kRollbackFailed, "target start failed; previous backend restoration failed");
+    const BackendResult ready = previous.await_ready();
+    if (!ready.success) {
+      return finish_failure(TransitionError::kRollbackFailed,
+                            "previous backend restarted but did not become ready: " +
+                                ready.detail);
+    }
+    state_.phase = TransitionPhase::kStable;
+    state_.last_error = TransitionError::kTargetStartFailed;
+    state_.detail = result.detail;
+    ++state_.generation;
+    return TransitionResult{false, state_.last_error, state_};
   }
   state_.phase = TransitionPhase::kWaitingForTargetReady;
   result = next.await_ready();
