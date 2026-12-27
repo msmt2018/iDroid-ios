@@ -109,6 +109,37 @@ std::vector<std::uint8_t> make_zip(const std::string& payload) {
   return bytes;
 }
 
+void write32(std::vector<std::uint8_t>& bytes, std::size_t offset,
+             std::uint32_t value) {
+  for (unsigned shift = 0; shift < 32; shift += 8) {
+    bytes[offset + shift / 8] = static_cast<std::uint8_t>(value >> shift);
+  }
+}
+
+std::vector<std::uint8_t> make_bad_crc_zip(const std::string& payload) {
+  auto bytes = make_zip(payload);
+  const std::size_t eocd = bytes.size() - 22;
+  const std::uint32_t central_offset =
+      static_cast<std::uint32_t>(bytes[eocd + 16]) |
+      (static_cast<std::uint32_t>(bytes[eocd + 17]) << 8U) |
+      (static_cast<std::uint32_t>(bytes[eocd + 18]) << 16U) |
+      (static_cast<std::uint32_t>(bytes[eocd + 19]) << 24U);
+  const std::uint32_t wrong_crc = crc32(payload) ^ 0x01000000U;
+  write32(bytes, 14, wrong_crc);
+  write32(bytes, central_offset + 16, wrong_crc);
+  return bytes;
+}
+
+void test_crc_failure_rolls_back_transaction() {
+  auto source = std::make_shared<MemorySource>(make_bad_crc_zip("guest-image"));
+  MemoryStorage storage;
+  const zerodroid::gsi::GsiImporter importer(1024);
+  const auto result = importer.import_zip(source, nullptr, storage);
+  assert(!result.success);
+  assert(!storage.committed);
+  assert(storage.rolled_back);
+}
+
 void test_success_commits_transaction() {
   auto source = std::make_shared<MemorySource>(make_zip("guest-image"));
   MemoryStorage storage;
@@ -134,6 +165,7 @@ void test_limit_failure_does_not_start_transaction() {
 
 int main() {
   test_success_commits_transaction();
+  test_crc_failure_rolls_back_transaction();
   test_limit_failure_does_not_start_transaction();
   return 0;
 }
