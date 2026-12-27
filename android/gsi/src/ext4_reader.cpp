@@ -539,10 +539,9 @@ Ext4DirectoryResult Ext4Reader::read_directory(std::uint32_t inode) const {
   if (!read_inode(inode, raw_inode, error)) {
     return directory_failure(std::move(error));
   }
-  constexpr std::uint32_t kInodeFlagIndex = 0x00001000U;
-  if ((u32(raw_inode.data(), 0x20) & kInodeFlagIndex) != 0) {
-    return directory_failure("ext4 htree-indexed directories are not supported");
-  }
+  // Indexed directories are enumerated by scanning every logical directory
+  // block. Htree root/interior blocks contain zero-inode fake dirents and are
+  // skipped by the ordinary dirent walker; leaf blocks contain normal entries.
   const auto data = read_file(inode, 0, static_cast<std::size_t>(node.size));
   if (!data.success) return directory_failure(data.error);
 
