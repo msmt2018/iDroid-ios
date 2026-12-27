@@ -7,14 +7,22 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+find_package(ZLIB REQUIRED)
+
 add_library(zerodroid_gsi_contract STATIC
   src/gsi_image_descriptor.cpp
   src/sparse_image.cpp
   src/zip_archive.cpp
+  src/zlib_raw_deflate_decoder.cpp
+  src/gsi_importer.cpp
 )
 
 target_include_directories(zerodroid_gsi_contract
   PUBLIC include
+)
+
+target_link_libraries(zerodroid_gsi_contract
+  PUBLIC ZLIB::ZLIB
 )
 
 target_compile_options(zerodroid_gsi_contract
@@ -56,4 +64,15 @@ if(BUILD_TESTING)
     PRIVATE -Wall -Wextra -Wpedantic -Werror
   )
   add_test(NAME zip_archive_test COMMAND zip_archive_test)
+
+  add_executable(gsi_importer_test
+    tests/gsi_importer_test.cpp
+  )
+  target_link_libraries(gsi_importer_test
+    PRIVATE zerodroid_gsi_contract
+  )
+  target_compile_options(gsi_importer_test
+    PRIVATE -Wall -Wextra -Wpedantic -Werror
+  )
+  add_test(NAME gsi_importer_test COMMAND gsi_importer_test)
 endif()
