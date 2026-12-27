@@ -147,6 +147,15 @@ Linux `fs/erofs/erofs_fs.h`; the current parser intentionally supports only
 the documented core subset. A successful metadata read is not a bootability
 or official-image provenance guarantee.
 
+## CRC32C primitive
+
+`crc32c` implements the raw reflected Castagnoli CRC32C state transition used
+by the Linux kernel API. It accepts an explicit seed, applies no final XOR,
+and supports incremental continuation across discontiguous buffers. Its test
+checks the Linux raw-state result for the standard `123456789` vector and
+incremental equivalence. This is a checksum primitive only; it does not by
+itself enable ext4 `metadata_csum` images.
+
 ## Read-only ext4 reader
 
 `Ext4Reader` reads the primary ext4 superblock, group descriptor table,
