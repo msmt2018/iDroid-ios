@@ -117,6 +117,85 @@ void test_rejects_invalid_root_and_truncated_image() {
   assert(!reader.open().valid);
 }
 
+
+void write_erofs_inode(MemoryImage& image, std::uint64_t nid,
+                       std::uint16_t mode, std::uint32_t size,
+                       std::uint32_t start_block) {
+  const std::size_t offset = kMeta + static_cast<std::size_t>(nid) * 32U;
+  image.write16(offset, 0);
+  image.write16(offset + 2, 0);
+  image.write16(offset + 4, mode);
+  image.write32(offset + 8, size);
+  image.write32(offset + 16, start_block);
+}
+
+void write_erofs_directory(MemoryImage& image, std::uint32_t block,
+                           const std::vector<std::pair<std::uint64_t, std::string>>& entries) {
+  const std::size_t base = static_cast<std::size_t>(block) * kBlock;
+  const std::size_t names_offset = entries.size() * 12U;
+  std::size_t name_cursor = names_offset;
+  for (std::size_t i = 0; i < entries.size(); ++i) {
+    const std::size_t entry = base + i * 12U;
+    image.write64(entry, entries[i].first);
+    image.write16(entry + 8, static_cast<std::uint16_t>(name_cursor));
+    image.bytes[entry + 10] =
+        entries[i].second == "system" || entries[i].second == "etc" ||
+                entries[i].second == "vintf"
+            ? 2
+            : 1;
+    image.bytes[entry + 11] = 0;
+    image.write_string(base + name_cursor, entries[i].second);
+    name_cursor += entries[i].second.size();
+    if (i + 1 == entries.size()) image.bytes[base + name_cursor] = 0;
+  }
+}
+
+MemoryImage make_android_metadata_image() {
+  MemoryImage image(16 * kBlock);
+  image.write32(1024, 0xE0F5E1E2U);
+  image.bytes[1024 + 12] = 12;
+  image.write16(1024 + 14, 0);
+  image.write32(1024 + 36, 16);
+  image.write32(1024 + 40, 2);
+
+  write_erofs_inode(image, 0, 0040755, kBlock, 4);
+  write_erofs_inode(image, 1, 0040755, kBlock, 5);
+  write_erofs_inode(image, 2, 0040755, kBlock, 6);
+  write_erofs_inode(image, 3, 0040755, kBlock, 7);
+  const std::string manifest = "<manifest version=\"1.0\"></manifest>";
+  const std::string build_prop =
+      "ro.build.version.release=14\\n"
+      "ro.build.version.sdk=34\\n"
+      "ro.build.version.codename=REL\\n"
+      "ro.build.fingerprint=google/test/test:14/UP1A/1:user/release-keys\\n"
+      "ro.product.cpu.abilist=arm64-v8a,armeabi-v7a\\n"
+      "ro.product.cpu.abi=arm64-v8a\\n"
+      "ro.treble.enabled=true\\n";
+  write_erofs_inode(image, 4, 0100644, static_cast<std::uint32_t>(manifest.size()), 8);
+  write_erofs_inode(image, 5, 0100644, static_cast<std::uint32_t>(build_prop.size()), 9);
+  write_erofs_directory(image, 4, {{1, "system"}, {5, "build.prop"}});
+  write_erofs_directory(image, 5, {{2, "etc"}});
+  write_erofs_directory(image, 6, {{3, "vintf"}});
+  write_erofs_directory(image, 7, {{4, "manifest.xml"}});
+  image.write_string(8 * kBlock, manifest);
+  image.write_string(9 * kBlock, build_prop);
+  return image;
+}
+
+void test_analyzer_reads_metadata_from_erofs_image() {
+  auto image = make_android_metadata_image();
+  zerodroid::gsi::ErofsReader reader(image);
+  assert(reader.open().valid);
+  zerodroid::gsi::ErofsMetadataSource metadata(reader);
+  const zerodroid::gsi::GsiImageAnalyzer analyzer;
+  const auto analysis = analyzer.analyze(metadata);
+  assert(analysis.errors.empty());
+  assert(analysis.release.major == 14);
+  assert(analysis.release.api_level == 34);
+  assert(analysis.gsi_compatibility_indicated);
+  assert(analysis.usable_for_descriptor_validation());
+}
+
 void test_metadata_source_adapts_reader() {
   auto image = make_image();
   zerodroid::gsi::ErofsReader reader(image);
@@ -136,5 +215,6 @@ int main() {
   test_rejects_incompatible_superblock_features();
   test_rejects_invalid_root_and_truncated_image();
   test_metadata_source_adapts_reader();
+  test_analyzer_reads_metadata_from_erofs_image();
   return 0;
 }
