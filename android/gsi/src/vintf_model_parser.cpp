@@ -494,6 +494,20 @@ VintfDeviceManifestParseResult VintfModelParser::parse_device_manifest(
     VintfHalDeclaration declaration;
     if (!parse_hal(*node, false, limits_, declaration, result.error))
       return result;
+    if (declaration.format == "aidl") {
+      const auto meta = root.attributes.find("version");
+      unsigned int meta_major = 0;
+      const auto dot = meta == root.attributes.end()
+                           ? std::string::npos
+                           : meta->second.find('.');
+      if (meta == root.attributes.end() || dot == std::string::npos ||
+          !parse_unsigned(std::string_view(meta->second).substr(0, dot),
+                          meta_major) ||
+          meta_major < 2U) {
+        result.error = "AIDL HAL requires VINTF manifest meta-version 2.0 or newer";
+        return result;
+      }
+    }
     result.manifest.hals.push_back(std::move(declaration));
   }
   result.valid = true;
