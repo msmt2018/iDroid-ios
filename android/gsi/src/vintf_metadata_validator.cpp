@@ -156,6 +156,10 @@ class XmlValidator final {
     const std::size_t end = input_.find('<', position_);
     position_ = end == std::string_view::npos ? input_.size() : end;
     const std::string_view text = input_.substr(begin, position_ - begin);
+    if (text.find("]]>") != std::string_view::npos) {
+      error_ = "The sequence ]]> is forbidden in XML character data";
+      return false;
+    }
     if (!validate_entities(text)) return false;
     if (stack_.empty()) {
       for (char ch : text) {
@@ -301,17 +305,22 @@ class XmlValidator final {
         return false;
       }
       ++position_;
+      if (position_ < input_.size() && input_[position_] != '/' &&
+          input_[position_] != '>' && !is_space(input_[position_])) {
+        error_ = "XML attributes must be separated by whitespace";
+        return false;
+      }
     }
     if (!terminated) {
       error_ = "Unterminated XML start element";
       return false;
     }
 
+    if (stack_.size() >= limits_.maximum_depth) {
+      error_ = "VINTF XML exceeds configured nesting-depth limit";
+      return false;
+    }
     if (!self_closing) {
-      if (stack_.size() >= limits_.maximum_depth) {
-        error_ = "VINTF XML exceeds configured nesting-depth limit";
-        return false;
-      }
       stack_.push_back(std::move(name));
     } else if (stack_.empty()) {
       closed_root_ = true;
