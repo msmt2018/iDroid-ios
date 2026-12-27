@@ -62,7 +62,7 @@ enum class ValidationCode {
   kEmptyImage,
   kInvalidSha256,
   kMissingBuildProperties,
-  kMissingVintfForTrebleRelease,
+  kMissingFrameworkVintfMetadata,
   kWritableSourceImage,
   kModifiedSourceImage,
   kUnexpectedVendorPartition,
@@ -93,7 +93,7 @@ struct GsiImageDescriptor {
   bool source_is_read_only = true;
   bool source_was_modified = false;
   bool has_build_properties = false;
-  bool has_vintf_manifest = false;
+  bool has_framework_vintf_metadata = false;
   bool contains_vendor_partition = false;
 };
 
