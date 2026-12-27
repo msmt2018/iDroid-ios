@@ -170,13 +170,13 @@ MemoryImage make_android_metadata_image() {
   write_erofs_inode(image, 3, 0040755, kBlock, 7);
   const std::string manifest = "<manifest version=\"1.0\"></manifest>";
   const std::string build_prop =
-      "ro.build.version.release=14\\n"
-      "ro.build.version.sdk=34\\n"
-      "ro.build.version.codename=REL\\n"
-      "ro.build.fingerprint=google/test/test:14/UP1A/1:user/release-keys\\n"
-      "ro.product.cpu.abilist=arm64-v8a,armeabi-v7a\\n"
-      "ro.product.cpu.abi=arm64-v8a\\n"
-      "ro.treble.enabled=true\\n";
+      "ro.build.version.release=14\n"
+      "ro.build.version.sdk=34\n"
+      "ro.build.version.codename=REL\n"
+      "ro.build.fingerprint=google/test/test:14/UP1A/1:user/release-keys\n"
+      "ro.product.cpu.abilist=arm64-v8a,armeabi-v7a\n"
+      "ro.product.cpu.abi=arm64-v8a\n"
+      "ro.treble.enabled=true\n";
   write_erofs_inode(image, 4, 0100644, static_cast<std::uint32_t>(manifest.size()), 8);
   write_erofs_inode(image, 5, 0100644, static_cast<std::uint32_t>(build_prop.size()), 9);
   write_erofs_directory(image, 4, {{1, "system"}, {5, "build.prop"}});
