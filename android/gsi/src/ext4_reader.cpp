@@ -529,6 +529,14 @@ Ext4DirectoryResult Ext4Reader::read_directory(std::uint32_t inode) const {
   if (node.type != Ext4NodeType::kDirectory) {
     return directory_failure("ext4 inode is not a directory");
   }
+  std::vector<std::uint8_t> raw_inode;
+  if (!read_inode(inode, raw_inode, error)) {
+    return directory_failure(std::move(error));
+  }
+  constexpr std::uint32_t kInodeFlagIndex = 0x00001000U;
+  if ((u32(raw_inode.data(), 0x20) & kInodeFlagIndex) != 0) {
+    return directory_failure("ext4 htree-indexed directories are not supported");
+  }
   const auto data = read_file(inode, 0, static_cast<std::size_t>(node.size));
   if (!data.success) return directory_failure(data.error);
 
@@ -634,9 +642,17 @@ Ext4ReadResult Ext4Reader::read_file(std::string_view absolute_path,
 std::optional<std::string> Ext4MetadataSource::read_text_file(
     std::string_view absolute_path, std::size_t maximum_bytes,
     std::string& error) const {
-  const auto result = reader_.read_file(absolute_path, maximum_bytes);
+  if (maximum_bytes == std::numeric_limits<std::size_t>::max()) {
+    error = "ext4 metadata read limit is invalid";
+    return std::nullopt;
+  }
+  const auto result = reader_.read_file(absolute_path, maximum_bytes + 1U);
   if (!result.success) {
     error = result.error;
+    return std::nullopt;
+  }
+  if (result.bytes.size() > maximum_bytes) {
+    error = "ext4 metadata file exceeds configured read limit";
     return std::nullopt;
   }
   if (result.bytes.empty()) return std::string{};
