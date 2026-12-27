@@ -140,7 +140,7 @@ int main(int argc, char** argv) {
         const auto listing = reader.read_directory(directory_nid);
         if (!listing.success) {
           std::cerr << "EROFS diagnostic directory read failed: "
-                    << listing.error << '\\n';
+                    << listing.error << '\n';
           break;
         }
         std::cerr << "EROFS diagnostic entries at " << component << ":";
@@ -148,7 +148,7 @@ int main(int argc, char** argv) {
           std::cerr << " " << entry.name;
           if (entry.name == component) directory_nid = entry.nid;
         }
-        std::cerr << '\\n';
+        std::cerr << '\n';
       }
       return fail("EROFS multi-block nested file read/contents validation failed: " +
                   multi_block.error);
