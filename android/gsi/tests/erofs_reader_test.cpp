@@ -115,6 +115,45 @@ void test_rejects_incompatible_superblock_features() {
   assert(!reader.open().valid);
 }
 
+void test_rejects_data_outside_declared_filesystem_even_if_source_has_trailing_bytes() {
+  auto image = make_image();
+  image.bytes.resize(9 * kBlock, 0);
+  image.write32(kFileInode + 16, 8);
+  image.write_string(8 * kBlock, "extra");
+  zerodroid::gsi::ErofsReader reader(image);
+  assert(reader.open().valid);
+  const auto file = reader.read_file(1, 0, 8);
+  assert(!file.success);
+  assert(file.error.find("filesystem") != std::string::npos);
+}
+
+void test_rejects_inline_tail_crossing_metadata_block() {
+  auto image = make_image();
+  const std::size_t inode = kMeta + 126U * 32U;
+  image.write16(inode, 0x0002);
+  image.write16(inode + 2, 1);
+  image.write16(inode + 4, 0100644);
+  image.write32(inode + 8, 32);
+  image.write32(inode + 16, 0);
+  zerodroid::gsi::ErofsReader reader(image);
+  assert(reader.open().valid);
+  std::string error;
+  assert(!reader.get_node(126, error).has_value());
+  assert(error.find("metadata block") != std::string::npos);
+}
+
+void test_metadata_source_handles_empty_file() {
+  auto image = make_image();
+  image.write32(kFileInode + 8, 0);
+  zerodroid::gsi::ErofsReader reader(image);
+  assert(reader.open().valid);
+  zerodroid::gsi::ErofsMetadataSource source(reader);
+  std::string error;
+  const auto text = source.read_text_file("/build.prop", 32, error);
+  assert(text.has_value());
+  assert(text->empty());
+}
+
 void test_rejects_invalid_root_and_truncated_image() {
   auto image = make_image();
   image.write16(1024 + 14, 4);
@@ -220,6 +259,9 @@ int main() {
   test_rejects_compressed_and_chunked_inode_layouts();
   test_rejects_incompatible_superblock_features();
   test_rejects_invalid_root_and_truncated_image();
+  test_rejects_data_outside_declared_filesystem_even_if_source_has_trailing_bytes();
+  test_rejects_inline_tail_crossing_metadata_block();
+  test_metadata_source_handles_empty_file();
   test_metadata_source_adapts_reader();
   test_analyzer_reads_metadata_from_erofs_image();
   return 0;
