@@ -49,6 +49,15 @@ void test_parses_aidl_integer_version() {
   assert(result.manifest.hals.front().versions.front() == (VintfVersion{1, 0}));
 }
 
+void test_aidl_requires_manifest_meta_version_two() {
+  const std::string xml =
+      "<manifest version=\\"1.0\\" type=\\"device\\">"
+      "<hal format=\\"aidl\\"><name>android.hardware.foo</name>"
+      "<version>1</version></hal></manifest>";
+  const auto result = VintfModelParser().parse_device_manifest(xml);
+  assert(!result.valid);
+}
+
 void test_optional_framework_hal_is_preserved() {
   const std::string xml =
       "<compatibility-matrix version=\"1.0\" type=\"framework\">"
@@ -101,6 +110,7 @@ void test_rejects_unsupported_hal_format() {
 int main() {
   test_parses_device_manifest_and_matrix();
   test_parses_aidl_integer_version();
+  test_aidl_requires_manifest_meta_version_two();
   test_optional_framework_hal_is_preserved();
   test_rejects_version_ranges_instead_of_guessing();
   test_rejects_regex_instances();
