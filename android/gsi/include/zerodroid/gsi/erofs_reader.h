@@ -29,6 +29,7 @@ struct ErofsNode {
   std::uint64_t nid = 0;
   std::uint64_t size = 0;
   std::uint64_t data_offset = 0;
+  std::uint64_t inline_data_offset = 0;
   std::uint32_t start_block = 0;
   std::uint16_t mode = 0;
   std::uint16_t format = 0;
@@ -101,6 +102,7 @@ class ErofsReader final {
   const GuestImageSource& source_;
   ErofsReaderLimits limits_;
   ErofsOpenResult info_;
+  std::uint64_t filesystem_size_ = 0;
   bool opened_ = false;
 };
 
