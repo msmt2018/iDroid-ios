@@ -58,6 +58,15 @@ void test_aidl_requires_manifest_meta_version_two() {
   assert(!result.valid);
 }
 
+void test_aidl_requires_matrix_meta_version_two() {
+  const std::string xml =
+      "<compatibility-matrix version=\"1.0\" type=\"framework\">"
+      "<hal format=\"aidl\"><name>android.hardware.foo</name>"
+      "<version>1</version></hal></compatibility-matrix>";
+  const auto result = VintfModelParser().parse_framework_matrix(xml);
+  assert(!result.valid);
+}
+
 void test_optional_framework_hal_is_preserved() {
   const std::string xml =
       "<compatibility-matrix version=\"1.0\" type=\"framework\">"
@@ -111,6 +120,7 @@ int main() {
   test_parses_device_manifest_and_matrix();
   test_parses_aidl_integer_version();
   test_aidl_requires_manifest_meta_version_two();
+  test_aidl_requires_matrix_meta_version_two();
   test_optional_framework_hal_is_preserved();
   test_rejects_version_ranges_instead_of_guessing();
   test_rejects_regex_instances();
