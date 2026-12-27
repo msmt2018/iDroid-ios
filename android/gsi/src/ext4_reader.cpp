@@ -40,7 +40,9 @@ constexpr std::uint32_t kRoCompatGdtCsum = 0x0010;
 constexpr std::uint32_t kRoCompatBigalloc = 0x0200;
 constexpr std::uint32_t kRoCompatMetadataCsum = 0x0400;
 constexpr std::uint32_t kRoCompatVerity = 0x0800;
-constexpr std::uint32_t kRoCompatOrphanPresent = 0x1000;\nconstexpr std::uint32_t kCreatorOsLinux = 0;\nconstexpr std::uint8_t kCsumTypeCrc32c = 1;
+constexpr std::uint32_t kRoCompatOrphanPresent = 0x1000;
+constexpr std::uint32_t kCreatorOsLinux = 0;
+constexpr std::uint8_t kCsumTypeCrc32c = 1;
 constexpr std::uint32_t kSupportedRoCompat =
     kRoCompatSparseSuper | kRoCompatLargeFile | kRoCompatBtreeDir |
     kRoCompatHugeFile | kRoCompatDirNlink | kRoCompatExtraIsize;
@@ -63,7 +65,16 @@ std::uint32_t u32(const std::uint8_t* p, std::size_t o) noexcept {
          (static_cast<std::uint32_t>(p[o + 3]) << 24U);
 }
 
-std::uint32_t crc32c_u32(std::uint32_t crc, std::uint32_t value) noexcept {\n  std::array<std::uint8_t, 4> bytes{\n      static_cast<std::uint8_t>(value),\n      static_cast<std::uint8_t>(value >> 8U),\n      static_cast<std::uint8_t>(value >> 16U),\n      static_cast<std::uint8_t>(value >> 24U)};\n  return crc32c(crc, bytes.data(), bytes.size());\n}\n\nbool range_ok(std::uint64_t offset, std::uint64_t length,
+std::uint32_t crc32c_u32(std::uint32_t crc, std::uint32_t value) noexcept {
+  std::array<std::uint8_t, 4> bytes{
+      static_cast<std::uint8_t>(value),
+      static_cast<std::uint8_t>(value >> 8U),
+      static_cast<std::uint8_t>(value >> 16U),
+      static_cast<std::uint8_t>(value >> 24U)};
+  return crc32c(crc, bytes.data(), bytes.size());
+}
+
+bool range_ok(std::uint64_t offset, std::uint64_t length,
               std::uint64_t total) noexcept {
   return offset <= total && length <= total - offset;
 }
