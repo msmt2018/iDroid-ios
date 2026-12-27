@@ -47,7 +47,7 @@ GsiImageDescriptor valid_pixelos_android18() {
   descriptor.source_is_read_only = true;
   descriptor.source_was_modified = false;
   descriptor.has_build_properties = true;
-  descriptor.has_vintf_manifest = true;
+  descriptor.has_framework_vintf_metadata = true;
   descriptor.contains_vendor_partition = false;
   return descriptor;
 }
