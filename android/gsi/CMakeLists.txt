@@ -14,6 +14,7 @@ add_library(zerodroid_gsi_contract STATIC
   src/gsi_image_analyzer.cpp
   src/vintf_metadata_validator.cpp
   src/vintf_compatibility_checker.cpp
+  src/vintf_model_parser.cpp
   src/guest_filesystem_image_probe.cpp
   src/sparse_image.cpp
   src/zip_archive.cpp
@@ -79,6 +80,17 @@ if(BUILD_TESTING)
     PRIVATE -Wall -Wextra -Wpedantic -Werror
   )
   add_test(NAME vintf_compatibility_checker_test COMMAND vintf_compatibility_checker_test)
+
+  add_executable(vintf_model_parser_test
+    tests/vintf_model_parser_test.cpp
+  )
+  target_link_libraries(vintf_model_parser_test
+    PRIVATE zerodroid_gsi_contract
+  )
+  target_compile_options(vintf_model_parser_test
+    PRIVATE -Wall -Wextra -Wpedantic -Werror
+  )
+  add_test(NAME vintf_model_parser_test COMMAND vintf_model_parser_test)
 
   add_executable(guest_filesystem_image_probe_test
     tests/guest_filesystem_image_probe_test.cpp
