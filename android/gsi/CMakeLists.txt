@@ -10,6 +10,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(zerodroid_gsi_contract STATIC
   src/gsi_image_descriptor.cpp
   src/sparse_image.cpp
+  src/zip_archive.cpp
 )
 
 target_include_directories(zerodroid_gsi_contract
@@ -44,4 +45,15 @@ if(BUILD_TESTING)
     PRIVATE -Wall -Wextra -Wpedantic -Werror
   )
   add_test(NAME sparse_image_test COMMAND sparse_image_test)
+
+  add_executable(zip_archive_test
+    tests/zip_archive_test.cpp
+  )
+  target_link_libraries(zip_archive_test
+    PRIVATE zerodroid_gsi_contract
+  )
+  target_compile_options(zip_archive_test
+    PRIVATE -Wall -Wextra -Wpedantic -Werror
+  )
+  add_test(NAME zip_archive_test COMMAND zip_archive_test)
 endif()
