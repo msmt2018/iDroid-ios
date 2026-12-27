@@ -135,6 +135,12 @@ SparseImageParseResult SparseImage::parse(
   if (multiply_overflow(total_blocks, block_size, logical_size))
     return failure("sparse logical image size overflows uint64", 16);
 
+  const std::size_t available_chunk_headers =
+      (bytes.size() - file_header_size) / chunk_header_size;
+  if (total_chunks > available_chunk_headers)
+    return failure("declared sparse chunk count cannot fit in the input image",
+                   20);
+
   SparseImage image;
   image.source_ = bytes;
   image.block_size_ = block_size;
