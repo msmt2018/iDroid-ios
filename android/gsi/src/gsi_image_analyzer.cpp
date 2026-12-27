@@ -245,7 +245,8 @@ GsiImageAnalysis GsiImageAnalyzer::analyze(
                "/system/system/etc/vintf/manifest.xml"},
       options_.maximum_vintf_file_bytes, manifest_error, manifest_path);
   const bool valid_manifest =
-      manifest.has_value() && VintfMetadataValidator().validate(\n          *manifest, VintfDocumentKind::kManifest).valid;
+      manifest.has_value() && VintfMetadataValidator().validate(
+          *manifest, VintfDocumentKind::kManifest).valid;
   if (valid_manifest) {
     add_evidence(result, ImageEvidenceKind::kFrameworkVintfManifest,
                  manifest_path, "Framework VINTF manifest XML root verified");
@@ -258,7 +259,8 @@ GsiImageAnalysis GsiImageAnalyzer::analyze(
                "/system/system/etc/vintf/compatibility_matrix.xml"},
       options_.maximum_vintf_file_bytes, matrix_error, matrix_path);
   const bool valid_matrix =
-      matrix.has_value() && VintfMetadataValidator().validate(\n          *matrix, VintfDocumentKind::kCompatibilityMatrix).valid;
+      matrix.has_value() && VintfMetadataValidator().validate(
+          *matrix, VintfDocumentKind::kCompatibilityMatrix).valid;
   if (valid_matrix) {
     add_evidence(result, ImageEvidenceKind::kFrameworkVintfMatrix,
                  matrix_path, "Framework VINTF compatibility matrix XML root verified");
