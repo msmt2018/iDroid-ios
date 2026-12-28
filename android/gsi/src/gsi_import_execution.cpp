@@ -216,9 +216,9 @@ GsiImportExecutionResult GsiImportExecution::execute(
           .final_phase = GsiImportExecutionPhase::kCompleted,
           .imported_bytes = sink.completed(),
           .error = {}}; } catch (const std::exception& exception) {
-  return failure(exception.what(), GsiSparseImportPhase::kFailed);
+  return failure(exception.what(), GsiImportExecutionPhase::kFailed);
 } catch (...) {
-  return failure("Unknown exception from GSI import callback or execution", GsiSparseImportPhase::kFailed);
+  return failure("Unknown exception from GSI import callback or execution", GsiImportExecutionPhase::kFailed);
 }
 
 
