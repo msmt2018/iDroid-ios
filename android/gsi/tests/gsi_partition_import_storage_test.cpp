@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "zerodroid/gsi/gsi_partition_import_storage.h"
+
+#include <array>
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+#include <unistd.h>
+
+namespace {
+using namespace zerodroid::gsi;
+
+class TemporaryDirectory final {
+ public:
+  TemporaryDirectory() {
+    std::array<char, 64> pattern{};
+    const std::string prefix = "/tmp/zerodroid-gsi-store-XXXXXX";
+    std::copy(prefix.begin(), prefix.end(), pattern.begin());
+    char* created = ::mkdtemp(pattern.data());
+    assert(created != nullptr);
+    path_ = created;
+  }
+  ~TemporaryDirectory() { std::filesystem::remove_all(path_); }
+  const std::string& path() const noexcept { return path_; }
+ private:
+  std::string path_;
+};
+
+std::vector<std::uint8_t> bytes(std::uint8_t seed, std::size_t size) {
+  std::vector<std::uint8_t> result(size);
+  for (std::size_t index = 0; index < size; ++index)
+    result[index] = static_cast<std::uint8_t>(seed + index * 17U);
+  return result;
+}
+
+std::vector<GsiPartitionSetTransactionDescriptor> descriptors(
+    const std::vector<std::uint8_t>& system,
+    const std::vector<std::uint8_t>& vendor) {
+  return {{"system", system.size(), FilesystemFormat::kExt4,
+           std::string(64, 'a')},
+          {"vendor", vendor.size(), FilesystemFormat::kExt4,
+           std::string(64, 'b')}};
+}
+
+void write_partition(GsiPartitionSetWriteTransaction& transaction,
+                     std::string_view name,
+                     const std::vector<std::uint8_t>& content) {
+  std::string error;
+  assert(transaction.write_partition(name, content, error));
+}
+
+std::vector<std::uint8_t> read_source(const GuestImageSource& source) {
+  std::vector<std::uint8_t> result(static_cast<std::size_t>(source.size()));
+  std::string error;
+  assert(source.read_at(0, result.data(), result.size(), error));
+  return result;
+}
+
+void test_atomic_generation_commit_and_readback() {
+  TemporaryDirectory directory;
+  PosixGsiPartitionSetStorage storage(directory.path());
+  const auto system = bytes(3, 8192);
+  const auto vendor = bytes(7, 4096);
+  std::string error;
+  auto transaction = storage.begin_partition_set(
+      descriptors(system, vendor), error);
+  assert(transaction != nullptr);
+  write_partition(*transaction, "system", system);
+  write_partition(*transaction, "vendor", vendor);
+  assert(transaction->commit_set(error));
+  auto system_source = storage.open_current_partition("system", error);
+  auto vendor_source = storage.open_current_partition("vendor", error);
+  assert(system_source != nullptr && vendor_source != nullptr);
+  assert(read_source(*system_source) == system);
+  assert(read_source(*vendor_source) == vendor);
+}
+
+void test_incomplete_set_never_replaces_current_generation() {
+  TemporaryDirectory directory;
+  PosixGsiPartitionSetStorage storage(directory.path());
+  const auto system = bytes(3, 8192);
+  const auto vendor = bytes(7, 4096);
+  std::string error;
+  auto first = storage.begin_partition_set(descriptors(system, vendor), error);
+  assert(first != nullptr);
+  write_partition(*first, "system", system);
+  write_partition(*first, "vendor", vendor);
+  assert(first->commit_set(error));
+
+  const auto replacement_system = bytes(9, 8192);
+  auto second = storage.begin_partition_set(
+      descriptors(replacement_system, vendor), error);
+  assert(second != nullptr);
+  write_partition(*second, "system", replacement_system);
+  assert(!second->commit_set(error));
+  second->rollback_set();
+
+  auto current = storage.open_current_partition("system", error);
+  assert(current != nullptr);
+  assert(read_source(*current) == system);
+}
+
+void test_rejects_unsafe_partition_names_and_duplicate_descriptors() {
+  TemporaryDirectory directory;
+  PosixGsiPartitionSetStorage storage(directory.path());
+  std::string error;
+  const std::vector<GsiPartitionSetTransactionDescriptor> traversal = {
+      {"../system", 4096, FilesystemFormat::kExt4, std::string(64, 'a')}};
+  assert(storage.begin_partition_set(traversal, error) == nullptr);
+  const std::vector<GsiPartitionSetTransactionDescriptor> duplicates = {
+      {"system", 4096, FilesystemFormat::kExt4, std::string(64, 'a')},
+      {"system", 4096, FilesystemFormat::kExt4, std::string(64, 'b')}};
+  assert(storage.begin_partition_set(duplicates, error) == nullptr);
+}
+
+void test_cancelled_transaction_is_not_visible() {
+  TemporaryDirectory directory;
+  PosixGsiPartitionSetStorage storage(directory.path());
+  const auto system = bytes(1, 4096);
+  const auto vendor = bytes(2, 4096);
+  std::string error;
+  auto transaction = storage.begin_partition_set(
+      descriptors(system, vendor), error);
+  assert(transaction != nullptr);
+  write_partition(*transaction, "system", system);
+  transaction->rollback_set();
+  assert(storage.open_current_partition("system", error) == nullptr);
+}
+
+}  // namespace
+
+int main() {
+  test_atomic_generation_commit_and_readback();
+  test_incomplete_set_never_replaces_current_generation();
+  test_rejects_unsafe_partition_names_and_duplicate_descriptors();
+  test_cancelled_transaction_is_not_visible();
+  return 0;
+}
