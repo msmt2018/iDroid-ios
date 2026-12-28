@@ -146,7 +146,8 @@ GsiImageAnalysis GsiImageAnalyzer::analyze(
   std::string build_prop_path;
   auto build_prop = read_first(
       source, {"/system/build.prop", "/build.prop",
-               "/system/system/build.prop"},
+               "/system/system/build.prop", "/system_ext/build.prop",
+               "/product/build.prop"},
       options_.maximum_build_prop_bytes, read_error, build_prop_path);
   if (!build_prop.has_value()) {
     result.errors.emplace_back(
@@ -242,7 +243,9 @@ GsiImageAnalysis GsiImageAnalyzer::analyze(
   std::string manifest_error;
   auto manifest = read_first(
       source, {"/system/etc/vintf/manifest.xml",
-               "/system/system/etc/vintf/manifest.xml"},
+               "/system/system/etc/vintf/manifest.xml",
+               "/system_ext/etc/vintf/manifest.xml",
+               "/product/etc/vintf/manifest.xml"},
       options_.maximum_vintf_file_bytes, manifest_error, manifest_path);
   const bool valid_manifest =
       manifest.has_value() && VintfMetadataValidator().validate(
@@ -256,7 +259,9 @@ GsiImageAnalysis GsiImageAnalyzer::analyze(
   std::string matrix_error;
   auto matrix = read_first(
       source, {"/system/etc/vintf/compatibility_matrix.xml",
-               "/system/system/etc/vintf/compatibility_matrix.xml"},
+               "/system/system/etc/vintf/compatibility_matrix.xml",
+               "/system_ext/etc/vintf/compatibility_matrix.xml",
+               "/product/etc/vintf/compatibility_matrix.xml"},
       options_.maximum_vintf_file_bytes, matrix_error, matrix_path);
   const bool valid_matrix =
       matrix.has_value() && VintfMetadataValidator().validate(
