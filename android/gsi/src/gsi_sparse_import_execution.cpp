@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <exception>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -83,7 +84,7 @@ GsiSparseImportResult GsiSparseImportExecution::execute(
     const std::shared_ptr<const GsiImportPlan>& plan,
     const GuestImageSource& sparse_source,
     GsiImportStorage& storage,
-    const GsiSparseImportOptions& options) const {
+    const GsiSparseImportOptions& options) const try {
   if (!plan) {
     return failure("A validated GSI import plan is required",
                    GsiSparseImportPhase::kFailed);
@@ -188,9 +189,13 @@ GsiSparseImportResult GsiSparseImportExecution::execute(
                    expanded.expanded_bytes, expanded.crc32, digest);
   }
   if (options.on_progress) {
-    options.on_progress({GsiSparseImportPhase::kCompleted,
-                         expanded.expanded_bytes,
-                         plan->descriptor().image_size_bytes, 0, 0});
+    try {
+      options.on_progress({GsiSparseImportPhase::kCompleted,
+                           expanded.expanded_bytes,
+                           plan->descriptor().image_size_bytes, 0, 0});
+    } catch (...) {
+      // Completion is already committed; observer failures cannot undo it.
+    }
   }
   return {.success = true,
           .cancelled = false,
@@ -198,7 +203,10 @@ GsiSparseImportResult GsiSparseImportExecution::execute(
           .imported_bytes = expanded.expanded_bytes,
           .sparse_crc32 = expanded.crc32,
           .sha256 = digest,
-          .error = {}};
+          .error = {}}; } catch (const std::exception& exception) {
+  return failure(exception.what(), GsiSparseImportPhase::kFailed);
+} catch (...) {
+  return failure("Unknown exception from GSI import callback or execution", GsiSparseImportPhase::kFailed);
 }
 
-}  // namespace zerodroid::gsi
+
