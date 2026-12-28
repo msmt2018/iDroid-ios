@@ -2,6 +2,7 @@
 
 #include "zerodroid/gsi/gsi_partition_set_validator.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
