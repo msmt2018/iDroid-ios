@@ -48,6 +48,18 @@ class MemoryExt4Image final : public GuestImageSource {
     write_string(13U * kBlockSize, manifest);
   }
 
+  explicit MemoryExt4Image(std::uint8_t fill)
+      : MemoryExt4Image(
+            "ro.build.version.release=8.1\n"
+            "ro.build.version.sdk=27\n"
+            "ro.build.version.codename=REL\n"
+            "ro.build.fingerprint=aosp/zerodroid/arm64:8.1.0/OPM1/123:userdebug/test-keys\n"
+            "ro.product.cpu.abilist=arm64-v8a,armeabi-v7a\n"
+            "ro.product.cpu.abi=arm64-v8a\n"
+            "ro.treble.enabled=false\n",
+            "<compatibility-matrix version=\"2.0\" type=\"framework\"></compatibility-matrix>",
+            "<manifest version=\"1.0\"></manifest>", fill) {}
+
   std::uint64_t size() const noexcept override { return bytes.size(); }
 
   bool read_at(std::uint64_t offset, void* destination, std::size_t length,
