@@ -73,7 +73,8 @@ std::string sha256(const std::vector<std::uint8_t>& bytes) {
 }
 
 std::shared_ptr<const GsiImportPlan> make_plan(
-    MemoryImage& system, MemoryImage& vendor, Metadata& metadata) {
+    MemoryImage& system, MemoryImage& vendor, Metadata& metadata,
+    ContainerFormat format = ContainerFormat::kRawImage) {
   metadata.files["/etc/vintf/compatibility_matrix.xml"] =
       "<compatibility-matrix version=\"2.0\" type=\"framework\"></compatibility-matrix>";
   metadata.files["/build.prop"] =
@@ -91,7 +92,7 @@ std::shared_ptr<const GsiImportPlan> make_plan(
   request.partition_policy.required_partitions = {"system", "vendor"};
   request.metadata_sources.system = &metadata;
   request.distribution = Distribution::kAosp;
-  request.container_format = ContainerFormat::kRawImage;
+  request.container_format = format;
   request.system_sha256 = sha256(system.bytes);
   request.partition_sha256["vendor"] = sha256(vendor.bytes);
   const auto result = GsiImportPlanBuilder{}.build(request);
@@ -246,14 +247,11 @@ void test_callback_exception_rolls_back_whole_set() {
 void test_rejects_non_raw_container_before_transaction() {
   MemoryImage system(0x11), vendor(0x22);
   Metadata metadata;
-  const auto raw_plan = make_plan(system, vendor, metadata);
-  auto mutable_request = GsiImportPlanRequest{};
-  (void)raw_plan;
+  const auto plan = make_plan(system, vendor, metadata,
+                              ContainerFormat::kZipArchive);
   Storage storage;
-  GsiPartitionImportOptions options;
-  options.maximum_total_bytes = 0;
   const auto result = GsiPartitionImportExecution{}.execute(
-      raw_plan, inputs(system, vendor), storage, options);
+      plan, inputs(system, vendor), storage);
   assert(!result.success && storage.begin_count == 0);
 }
 
