@@ -166,9 +166,12 @@ void test_multiple_partition_images_can_be_found_and_extracted() {
   assert(parsed.archive->find_partition_image("product") != nullptr);
   assert(parsed.archive->find_partition_image("odm") == nullptr);
 
+  auto forged = *vendor;
+  forged.uncompressed_size = 1;
+  forged.crc32 = 0;
   VectorSink sink;
   std::string error;
-  assert(parsed.archive->extract_entry(*vendor, sink, nullptr, 1024, error));
+  assert(parsed.archive->extract_entry(forged, sink, nullptr, 1024, error));
   assert(std::string(sink.data.begin(), sink.data.end()) == vendor_payload);
 }
 
