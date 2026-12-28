@@ -183,6 +183,7 @@ bool GsiGuestDirectoryHandle::valid() const noexcept {
 bool GsiGuestDirectoryHandle::read_next(
     std::optional<GsiGuestDirectoryEntry>& output, std::string& error) {
   std::lock_guard lock(mutex_);
+  output.reset();
   if (directory_ == nullptr) {
     error = "Guest directory handle is closed";
     return false;
@@ -197,7 +198,6 @@ bool GsiGuestDirectoryHandle::read_next(
         error = "Guest directory enumeration failed";
         return false;
       }
-      output.reset();
       error.clear();
       return true;
     }

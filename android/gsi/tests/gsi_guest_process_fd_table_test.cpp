@@ -207,6 +207,64 @@ void test_directory_fd_rejects_file_io_and_file_fd_rejects_readdir() {
   assert(!table.seek(directory, 0, 0, offset, error));
 }
 
+void test_empty_directory_symlink_metadata_and_no_follow_open() {
+  TemporaryDirectory system;
+  TemporaryDirectory vendor;
+  assert(::mkdir((system.path() + "/empty").c_str(), 0700) == 0);
+  assert(::mkdir((system.path() + "/entries").c_str(), 0700) == 0);
+  write_file(system.path() + "/entries/target", "safe");
+  assert(::symlink("target", (system.path() + "/entries/link").c_str()) == 0);
+  assert(::symlink("entries", (system.path() + "/linked-directory").c_str()) == 0);
+  GsiGuestProcessFdTable table(make_vfs(system, vendor));
+  std::string error;
+
+  const int empty = table.open_directory("/system/empty",
+      GsiGuestFdFlag::kNone, error);
+  assert(empty >= 0);
+  std::optional<GsiGuestDirectoryEntry> entry;
+  assert(table.read_directory(empty, entry, error));
+  assert(!entry.has_value());
+  assert(error.empty());
+
+  const int entries = table.open_directory("/system/entries",
+      GsiGuestFdFlag::kNone, error);
+  assert(entries >= 0);
+  bool saw_link = false;
+  for (;;) {
+    assert(table.read_directory(entries, entry, error));
+    if (!entry.has_value()) break;
+    if (entry->name == "link") {
+      saw_link = true;
+      assert(entry->type == GsiGuestDirectoryEntryType::kSymbolicLink);
+    }
+  }
+  assert(saw_link);
+
+  assert(table.open_directory("/system/linked-directory",
+      GsiGuestFdFlag::kNone, error) < 0);
+  assert(!error.empty());
+  assert(table.open_directory("/system/entries/link",
+      GsiGuestFdFlag::kNone, error) < 0);
+  assert(!error.empty());
+}
+
+void test_close_all_releases_directory_descriptors() {
+  TemporaryDirectory system;
+  TemporaryDirectory vendor;
+  assert(::mkdir((system.path() + "/dir").c_str(), 0700) == 0);
+  write_file(system.path() + "/dir/file", "x");
+  GsiGuestProcessFdTable table(make_vfs(system, vendor));
+  std::string error;
+  const int directory = table.open_directory("/system/dir",
+      GsiGuestFdFlag::kNone, error);
+  assert(directory >= 0);
+  table.close_all();
+  assert(table.size() == 0);
+  std::optional<GsiGuestDirectoryEntry> entry;
+  assert(!table.read_directory(directory, entry, error));
+  assert(!error.empty());
+}
+
 void test_pread_does_not_change_shared_offset_and_close_all() {
   TemporaryDirectory system;
   TemporaryDirectory vendor;
@@ -238,5 +296,7 @@ int main() {
   test_pread_does_not_change_shared_offset_and_close_all();
   test_directory_open_read_and_dup_share_cursor();
   test_directory_fd_rejects_file_io_and_file_fd_rejects_readdir();
+  test_empty_directory_symlink_metadata_and_no_follow_open();
+  test_close_all_releases_directory_descriptors();
   return 0;
 }
