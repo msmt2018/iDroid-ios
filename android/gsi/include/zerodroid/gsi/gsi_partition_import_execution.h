@@ -29,6 +29,9 @@ struct GsiPartitionSetTransactionDescriptor {
   std::string sha256;
 };
 
+// Implementations must stage every partition privately. commit_set() must
+// atomically publish the complete set or publish none of it; a partial commit
+// violates this interface contract. rollback_set() discards all staged data.
 class GsiPartitionSetWriteTransaction {
  public:
   virtual ~GsiPartitionSetWriteTransaction() = default;
