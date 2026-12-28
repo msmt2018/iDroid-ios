@@ -487,33 +487,38 @@ bool ZipArchive::extract_entry(
         return candidate.local_header_offset == entry.local_header_offset &&
                candidate.name == entry.name;
       });
-  if (owned == entries_.end() || entry.is_directory ||
-      !is_partition_image_name(entry.name)) {
+  if (owned == entries_.end()) {
     error = "ZIP entry is not a validated partition image from this archive";
     return false;
   }
-  if (entry.uncompressed_size > maximum_output_bytes) {
+  const ZipEntry& validated_entry = *owned;
+  if (validated_entry.is_directory ||
+      !is_partition_image_name(validated_entry.name)) {
+    error = "ZIP entry is not a validated partition image from this archive";
+    return false;
+  }
+  if (validated_entry.uncompressed_size > maximum_output_bytes) {
     error = "ZIP partition image exceeds configured extraction limit";
     return false;
   }
 
   std::array<std::uint8_t, kLocalFixedSize> local{};
-  if (!read_exact(*source_, entry.local_header_offset, local)) {
+  if (!read_exact(*source_, validated_entry.local_header_offset, local)) {
     error = "Unable to reread ZIP partition local header";
     return false;
   }
   const std::uint64_t data_offset =
-      entry.local_header_offset + kLocalFixedSize +
+      validated_entry.local_header_offset + kLocalFixedSize +
       u16(local.data() + 26) + u16(local.data() + 28);
-  CheckedCrcSink checked_output(output, entry.uncompressed_size);
+  CheckedCrcSink checked_output(output, validated_entry.uncompressed_size);
   bool decoded = false;
-  if (entry.compression_method == 0) {
+  if (validated_entry.compression_method == 0) {
     std::vector<std::uint8_t> buffer(kIoChunkBytes);
     std::uint64_t consumed = 0;
-    while (consumed < entry.compressed_size) {
+    while (consumed < validated_entry.compressed_size) {
       const std::size_t count = static_cast<std::size_t>(
           std::min<std::uint64_t>(buffer.size(),
-                                  entry.compressed_size - consumed));
+                                  validated_entry.compressed_size - consumed));
       if (!read_exact(*source_, data_offset + consumed,
                       std::span<std::uint8_t>(buffer.data(), count))) {
         error = "Unable to read stored ZIP partition image data";
@@ -527,14 +532,14 @@ bool ZipArchive::extract_entry(
       consumed += count;
     }
     decoded = true;
-  } else if (entry.compression_method == 8) {
+  } else if (validated_entry.compression_method == 8) {
     if (deflate_decoder == nullptr) {
       error = "DEFLATE ZIP partition image requires a raw-DEFLATE decoder";
       return false;
     }
     decoded = deflate_decoder->decode(*source_, data_offset,
-                                      entry.compressed_size,
-                                      entry.uncompressed_size,
+                                      validated_entry.compressed_size,
+                                      validated_entry.uncompressed_size,
                                       checked_output, error);
   } else {
     error = "Unsupported ZIP partition image compression method";
@@ -548,7 +553,7 @@ bool ZipArchive::extract_entry(
     }
     return false;
   }
-  if (!checked_output.finish(entry.crc32)) {
+  if (!checked_output.finish(validated_entry.crc32)) {
     error = checked_output.error();
     return false;
   }
