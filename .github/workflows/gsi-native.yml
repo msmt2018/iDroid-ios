@@ -46,8 +46,8 @@ jobs:
         run: |
           set -euo pipefail
           fixture_root="$RUNNER_TEMP/gsi-root"
-          mkdir -p "$fixture_root/system/etc/vintf"
-          cat > "$fixture_root/system/build.prop" <<'EOF'
+          mkdir -p "$fixture_root/etc/vintf"
+          cat > "$fixture_root/build.prop" <<'EOF'
           ro.build.version.release=14
           ro.build.version.sdk=34
           ro.build.version.codename=REL
@@ -62,7 +62,7 @@ jobs:
           cat > "$fixture_root/system/etc/vintf/compatibility_matrix.xml" <<'EOF'
           <compatibility-matrix version="2.0" type="framework"></compatibility-matrix>
           EOF
-          mkdir -p "$fixture_root/system/etc/interop/nested"
+          mkdir -p "$fixture_root/etc/interop/nested"
           python3 - "$fixture_root/system/etc/interop/nested/multi-block.bin" <<'PY'
           import pathlib
           import sys
