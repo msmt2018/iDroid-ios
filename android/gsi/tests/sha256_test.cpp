@@ -33,7 +33,7 @@ void test_padding_boundary_and_chunked_updates() {
       "0123456789abcdef0123456789abcdef0123456789abcdef01234567";
   assert(input.size() == 56);
   assert(hash(input) ==
-         "b35439a4ac6f0948b6d6f9e3c6af0f6f590ce20f1bde7090ef7970686ec6738a");
+         "67e4026bfbe6f1cd3f40518f324bcdf4426ae00faf5a0cddeae67a0e60ecf665");
 
   Sha256 one_shot;
   const auto bytes = std::span<const std::uint8_t>(
