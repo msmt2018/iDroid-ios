@@ -408,16 +408,24 @@ std::vector<GsiGuestDirectoryEntry> GsiGuestFileAccess::list_directory(
 bool GsiGuestFileAccess::stat_path(
     std::string_view guest_absolute_path, GsiGuestNodeMetadata& output,
     std::string& error) const {
+  GsiGuestNodeLookup lookup;
+  if (!stat_path_with_parent(guest_absolute_path, lookup, error)) return false;
+  output = lookup.metadata;
+  return true;
+}
+
+bool GsiGuestFileAccess::stat_path_with_parent(
+    std::string_view guest_absolute_path, GsiGuestNodeLookup& lookup,
+    std::string& error) const {
   const auto resolved = namespace_.resolve(guest_absolute_path, error);
   if (!resolved) return false;
-
   const auto root = roots_.find(resolved->partition_name);
   if (root == roots_.end() || root->second.fd < 0) {
     error = "Guest partition root descriptor is unavailable";
     return false;
   }
-
   struct stat native_metadata {};
+  GsiGuestNodeLookup result;
   if (resolved->relative_path.empty()) {
     if (::fstat(root->second.fd, &native_metadata) != 0) {
       error = "Unable to inspect guest partition root";
@@ -425,10 +433,7 @@ bool GsiGuestFileAccess::stat_path(
     }
   } else {
     std::vector<std::string_view> components;
-    if (!split_relative_path(resolved->relative_path, components, error)) {
-      return false;
-    }
-
+    if (!split_relative_path(resolved->relative_path, components, error)) return false;
     int parent = duplicate_cloexec(root->second.fd);
     if (parent < 0) {
       error = "Unable to duplicate guest partition root";
@@ -436,8 +441,7 @@ bool GsiGuestFileAccess::stat_path(
     }
     for (std::size_t index = 0; index + 1 < components.size(); ++index) {
       const std::string component(components[index]);
-      const int next = ::openat(
-          parent, component.c_str(),
+      const int next = ::openat(parent, component.c_str(),
           O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
       const int open_error = errno;
       close_fd(parent);
@@ -450,37 +454,38 @@ bool GsiGuestFileAccess::stat_path(
       }
       parent = next;
     }
-
-    const std::string leaf(components.back());
-    const int result = ::fstatat(parent, leaf.c_str(), &native_metadata,
+    struct stat parent_metadata {};
+    if (::fstat(parent, &parent_metadata) != 0) {
+      close_fd(parent);
+      error = "Unable to inspect guest metadata parent directory";
+      return false;
+    }
+    result.parent = GsiGuestParentIdentity{
+        static_cast<std::uint64_t>(parent_metadata.st_dev),
+        static_cast<std::uint64_t>(parent_metadata.st_ino)};
+    result.name = std::string(components.back());
+    const int status = ::fstatat(parent, result.name.c_str(), &native_metadata,
                                  AT_SYMLINK_NOFOLLOW);
     close_fd(parent);
-    if (result != 0) {
+    if (status != 0) {
       error = "Unable to inspect guest node without following symbolic links";
       return false;
     }
   }
-
   GsiGuestDirectoryEntryType type = GsiGuestDirectoryEntryType::kOther;
-  if (S_ISREG(native_metadata.st_mode)) {
-    type = GsiGuestDirectoryEntryType::kRegularFile;
-  } else if (S_ISDIR(native_metadata.st_mode)) {
-    type = GsiGuestDirectoryEntryType::kDirectory;
-  } else if (S_ISLNK(native_metadata.st_mode)) {
-    type = GsiGuestDirectoryEntryType::kSymbolicLink;
-  }
-
-  output.type = type;
-  output.device = static_cast<std::uint64_t>(native_metadata.st_dev);
-  output.inode = static_cast<std::uint64_t>(native_metadata.st_ino);
-  output.mode = static_cast<std::uint32_t>(native_metadata.st_mode);
-  output.user_id = static_cast<std::uint32_t>(native_metadata.st_uid);
-  output.group_id = static_cast<std::uint32_t>(native_metadata.st_gid);
-  output.link_count = static_cast<std::uint64_t>(native_metadata.st_nlink);
-  output.size = native_metadata.st_size < 0
-                    ? 0U
-                    : static_cast<std::uint64_t>(native_metadata.st_size);
-  output.modified_seconds = static_cast<std::int64_t>(native_metadata.st_mtime);
+  if (S_ISREG(native_metadata.st_mode)) type = GsiGuestDirectoryEntryType::kRegularFile;
+  else if (S_ISDIR(native_metadata.st_mode)) type = GsiGuestDirectoryEntryType::kDirectory;
+  else if (S_ISLNK(native_metadata.st_mode)) type = GsiGuestDirectoryEntryType::kSymbolicLink;
+  result.metadata.type = type;
+  result.metadata.device = static_cast<std::uint64_t>(native_metadata.st_dev);
+  result.metadata.inode = static_cast<std::uint64_t>(native_metadata.st_ino);
+  result.metadata.mode = static_cast<std::uint32_t>(native_metadata.st_mode);
+  result.metadata.user_id = static_cast<std::uint32_t>(native_metadata.st_uid);
+  result.metadata.group_id = static_cast<std::uint32_t>(native_metadata.st_gid);
+  result.metadata.link_count = static_cast<std::uint64_t>(native_metadata.st_nlink);
+  result.metadata.size = native_metadata.st_size < 0 ? 0U : static_cast<std::uint64_t>(native_metadata.st_size);
+  result.metadata.modified_seconds = static_cast<std::int64_t>(native_metadata.st_mtime);
+  lookup = std::move(result);
   error.clear();
   return true;
 }

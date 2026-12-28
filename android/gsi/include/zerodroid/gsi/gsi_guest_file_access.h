@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -37,6 +38,17 @@ struct GsiGuestNodeMetadata final {
   std::uint64_t link_count = 0;
   std::uint64_t size = 0;
   std::int64_t modified_seconds = 0;
+};
+
+struct GsiGuestParentIdentity final {
+  std::uint64_t device = 0;
+  std::uint64_t inode = 0;
+};
+
+struct GsiGuestNodeLookup final {
+  GsiGuestNodeMetadata metadata;
+  std::optional<GsiGuestParentIdentity> parent;
+  std::string name;
 };
 
 struct GsiGuestPartitionRoot final {
@@ -88,6 +100,10 @@ class GsiGuestFileAccess final {
   [[nodiscard]] bool stat_path(std::string_view guest_absolute_path,
                                GsiGuestNodeMetadata& metadata,
                                std::string& error) const;
+
+  [[nodiscard]] bool stat_path_with_parent(
+      std::string_view guest_absolute_path, GsiGuestNodeLookup& lookup,
+      std::string& error) const;
 
   [[nodiscard]] std::size_t partition_count() const noexcept;
 

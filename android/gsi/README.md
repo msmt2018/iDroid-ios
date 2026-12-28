@@ -372,3 +372,12 @@ mount replacement and any future namespace mutation must invalidate affected
 entries. Cache instances should be owned by one mounted guest filesystem
 lifetime and cleared before that lifetime ends. The cache capacity must be
 greater than zero.
+
+
+## VFS metadata-cache integration
+
+Each GsiGuestVfs owns bounded inode and dentry LRU caches for one mount lifetime. A non-zero mount-instance token is assigned automatically unless the platform supplies an explicit token. Dentry keys combine that token, the parent directory device/inode identity obtained from an already-open no-follow directory descriptor, and one validated leaf name. Inode entries use the node device/inode pair.
+
+Metadata lookup remains descriptor-backed on every request: intermediate components are opened with openat(O_DIRECTORY | O_NOFOLLOW), the parent identity is read with fstat, and the leaf is inspected with fstatat(AT_SYMLINK_NOFOLLOW). Cache hits are compared against fresh metadata before acceptance; stale entries are refreshed. The cache is advisory and never authorizes access, substitutes for traversal, or follows symlinks. This prioritizes the security boundary over avoiding metadata syscalls.
+
+The VFS exposes cache-size inspection and clear_metadata_caches(). The owner must clear caches before the associated mount lifetime ends; a new VFS receives a distinct mount token by default. Explicit tokens must be unique among simultaneously live mount instances. Both cache capacities must be positive. Negative dentry caching is not used by this VFS integration because failed descriptor-backed lookups remain authoritative.

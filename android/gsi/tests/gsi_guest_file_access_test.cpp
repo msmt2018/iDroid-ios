@@ -161,6 +161,17 @@ void test_stat_reports_metadata_without_following_symlinks() {
   assert(metadata.type == GsiGuestDirectoryEntryType::kRegularFile);
   assert(metadata.size == 12);
   assert(metadata.inode != 0);
+  const auto sizes = vfs.metadata_cache_sizes();
+  assert(sizes.dentries >= 1 && sizes.inodes >= 1);
+  assert(vfs.mount_instance() != 0);
+  GsiGuestNodeMetadata second;
+  assert(vfs.stat_path("/system/bin/linker64", second, error));
+  assert(second.device == metadata.device && second.inode == metadata.inode);
+  assert(vfs.metadata_cache_sizes().dentries == sizes.dentries);
+  vfs.clear_metadata_caches();
+  assert(vfs.metadata_cache_sizes().dentries == 0);
+  assert(vfs.metadata_cache_sizes().inodes == 0);
+  assert(vfs.stat_path("/system/bin/linker64", second, error));
   assert(metadata.device != 0);
   assert(metadata.link_count >= 1);
   assert((metadata.mode & S_IFMT) == S_IFREG);
