@@ -8,6 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(ZLIB REQUIRED)
+find_package(Threads REQUIRED)
 
 add_library(zerodroid_gsi_contract STATIC
   src/gsi_image_descriptor.cpp
@@ -137,7 +138,7 @@ if(BUILD_TESTING)
   add_test(NAME gsi_guest_vfs_test COMMAND gsi_guest_vfs_test)
 
   add_executable(gsi_guest_process_fd_table_test tests/gsi_guest_process_fd_table_test.cpp)
-  target_link_libraries(gsi_guest_process_fd_table_test PRIVATE zerodroid_gsi_contract)
+  target_link_libraries(gsi_guest_process_fd_table_test PRIVATE zerodroid_gsi_contract Threads::Threads)
   target_compile_options(gsi_guest_process_fd_table_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
   add_test(NAME gsi_guest_process_fd_table_test COMMAND gsi_guest_process_fd_table_test)
 

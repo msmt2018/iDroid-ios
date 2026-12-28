@@ -8,8 +8,11 @@
 #include <filesystem>
 #include <fcntl.h>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <unordered_set>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
@@ -299,6 +302,75 @@ void test_close_all_releases_directory_descriptors() {
   assert(!error.empty());
 }
 
+
+void test_concurrent_directory_iteration_through_duplicated_descriptors() {
+  TemporaryDirectory system;
+  TemporaryDirectory vendor;
+  assert(::mkdir((system.path() + "/concurrent").c_str(), 0700) == 0);
+  constexpr std::size_t kEntryCount = 128;
+  for (std::size_t index = 0; index < kEntryCount; ++index) {
+    write_file(system.path() + "/concurrent/entry-" + std::to_string(index),
+               "x");
+  }
+
+  GsiGuestProcessFdTable table(make_vfs(system, vendor));
+  std::string error;
+  const int original = table.open_directory(
+      "/system/concurrent", GsiGuestFdFlag::kNone, error);
+  assert(original >= 0);
+
+  constexpr std::size_t kWorkerCount = 4;
+  std::vector<int> descriptors;
+  descriptors.reserve(kWorkerCount);
+  descriptors.push_back(original);
+  for (std::size_t index = 1; index < kWorkerCount; ++index) {
+    const int duplicate = table.duplicate(
+        original, GsiGuestFdFlag::kNone, error);
+    assert(duplicate >= 0);
+    descriptors.push_back(duplicate);
+  }
+
+  std::mutex names_mutex;
+  std::unordered_set<std::string> names;
+  std::mutex errors_mutex;
+  std::vector<std::string> errors;
+  std::vector<std::thread> workers;
+  workers.reserve(kWorkerCount);
+  for (const int descriptor : descriptors) {
+    workers.emplace_back([&, descriptor] {
+      for (;;) {
+        std::optional<GsiGuestDirectoryEntry> entry;
+        std::string worker_error;
+        if (!table.read_directory(descriptor, entry, worker_error)) {
+          std::lock_guard lock(errors_mutex);
+          errors.push_back(std::move(worker_error));
+          return;
+        }
+        if (!entry.has_value()) return;
+        std::lock_guard lock(names_mutex);
+        const auto inserted = names.insert(entry->name);
+        if (!inserted.second) {
+          std::lock_guard error_lock(errors_mutex);
+          errors.emplace_back("Directory entry was returned more than once");
+          return;
+        }
+      }
+    });
+  }
+  for (auto& worker : workers) worker.join();
+
+  assert(errors.empty());
+  assert(names.size() == kEntryCount);
+  for (std::size_t index = 0; index < kEntryCount; ++index) {
+    assert(names.contains("entry-" + std::to_string(index)));
+  }
+
+  GsiGuestFdStat stat;
+  assert(table.get_stat(original, stat, error));
+  assert(stat.kind == GsiGuestFdKind::kDirectory);
+  assert(stat.directory_entries_read == kEntryCount);
+}
+
 void test_pread_does_not_change_shared_offset_and_close_all() {
   TemporaryDirectory system;
   TemporaryDirectory vendor;
@@ -330,6 +402,7 @@ int main() {
   test_pread_does_not_change_shared_offset_and_close_all();
   test_directory_open_read_and_dup_share_cursor();
   test_directory_cursor_stat_and_independent_open_descriptions();
+  test_concurrent_directory_iteration_through_duplicated_descriptors();
   test_directory_fd_rejects_file_io_and_file_fd_rejects_readdir();
   test_empty_directory_symlink_metadata_and_no_follow_open();
   test_close_all_releases_directory_descriptors();
