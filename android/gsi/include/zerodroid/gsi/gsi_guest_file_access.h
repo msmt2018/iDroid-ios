@@ -27,6 +27,18 @@ struct GsiGuestDirectoryEntry final {
   std::uint64_t size = 0;
 };
 
+struct GsiGuestNodeMetadata final {
+  GsiGuestDirectoryEntryType type = GsiGuestDirectoryEntryType::kOther;
+  std::uint64_t device = 0;
+  std::uint64_t inode = 0;
+  std::uint32_t mode = 0;
+  std::uint32_t user_id = 0;
+  std::uint32_t group_id = 0;
+  std::uint64_t link_count = 0;
+  std::uint64_t size = 0;
+  std::int64_t modified_seconds = 0;
+};
+
 struct GsiGuestPartitionRoot final {
   std::string partition_name;
   int directory_fd = -1;
@@ -72,6 +84,10 @@ class GsiGuestFileAccess final {
 
   [[nodiscard]] std::vector<GsiGuestDirectoryEntry> list_directory(
       std::string_view guest_absolute_path, std::string& error) const;
+
+  [[nodiscard]] bool stat_path(std::string_view guest_absolute_path,
+                               GsiGuestNodeMetadata& metadata,
+                               std::string& error) const;
 
   [[nodiscard]] std::size_t partition_count() const noexcept;
 

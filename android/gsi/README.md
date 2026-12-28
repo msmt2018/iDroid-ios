@@ -277,6 +277,22 @@ policy, mount operations, or persistent file descriptors across guest mount
 teardown. The platform must keep the mounted partition alive while the VFS
 and returned file handles are in use.
 
+
+
+## Guest node metadata
+
+The VFS exposes bounded node metadata through `stat_path`. It reports the
+native descriptor-backed node type, device and inode identifiers, mode,
+UID/GID, link count, size, and modification time in seconds. The final
+component is inspected with `fstatat(AT_SYMLINK_NOFOLLOW)`; intermediate
+components are opened as no-follow directories. A symbolic link can therefore
+be identified as a link, but its target is never resolved. Partition roots are
+queried with `fstat` on the already-open root descriptor.
+
+These values describe the host-mounted filesystem view supplied by the
+platform adapter. They are not yet Android guest UID/GID translation,
+capability, ACL, SELinux, inode-generation, or mount-namespace semantics.
+
 ## Mount resource lifetime and deferred cleanup
 
 The mount coordinator retains the image set, each block-device adapter, and each

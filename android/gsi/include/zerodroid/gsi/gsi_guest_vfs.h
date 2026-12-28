@@ -26,6 +26,10 @@ class GsiGuestVfs final {
   [[nodiscard]] std::vector<GsiGuestDirectoryEntry> list_directory(
       std::string_view guest_absolute_path, std::string& error) const;
 
+  [[nodiscard]] bool stat_path(std::string_view guest_absolute_path,
+                               GsiGuestNodeMetadata& metadata,
+                               std::string& error) const;
+
  private:
   std::unique_ptr<GsiGuestFileAccess> file_access_;
 };

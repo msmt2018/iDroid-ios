@@ -143,6 +143,39 @@ void test_lists_directory_entries_without_following_symlinks() {
   assert(!error.empty());
 }
 
+void test_stat_reports_metadata_without_following_symlinks() {
+  TemporaryDirectory system;
+  TemporaryDirectory vendor;
+  TemporaryDirectory outside;
+  assert(::mkdir((system.path() + "/bin").c_str(), 0750) == 0);
+  write_file(system.path() + "/bin/linker64", "guest-linker");
+  write_file(outside.path() + "/secret", "host-secret");
+  assert(::symlink(outside.path().c_str(),
+                   (system.path() + "/escape").c_str()) == 0);
+
+  GsiGuestVfs vfs(make_access(system, vendor));
+  std::string error;
+  GsiGuestNodeMetadata metadata;
+  assert(vfs.stat_path("/system/bin/linker64", metadata, error));
+  assert(error.empty());
+  assert(metadata.type == GsiGuestDirectoryEntryType::kRegularFile);
+  assert(metadata.size == 12);
+  assert(metadata.inode != 0);
+  assert(metadata.device != 0);
+  assert(metadata.link_count >= 1);
+  assert((metadata.mode & S_IFMT) == S_IFREG);
+
+  assert(vfs.stat_path("/system/bin", metadata, error));
+  assert(metadata.type == GsiGuestDirectoryEntryType::kDirectory);
+  assert((metadata.mode & S_IFMT) == S_IFDIR);
+
+  assert(vfs.stat_path("/system/escape", metadata, error));
+  assert(metadata.type == GsiGuestDirectoryEntryType::kSymbolicLink);
+  assert((metadata.mode & S_IFMT) == S_IFLNK);
+  assert(!vfs.stat_path("/system/escape/secret", metadata, error));
+  assert(!error.empty());
+}
+
 void test_handles_are_independent_of_access_object_lifetime() {
   TemporaryDirectory system;
   TemporaryDirectory vendor;
@@ -174,6 +207,7 @@ int main() {
   test_rejects_symlink_escape_and_symlink_inside_root();
   test_rejects_directories_and_invalid_paths();
   test_lists_directory_entries_without_following_symlinks();
+  test_stat_reports_metadata_without_following_symlinks();
   test_handles_are_independent_of_access_object_lifetime();
   return 0;
 }

@@ -25,4 +25,10 @@ std::vector<GsiGuestDirectoryEntry> GsiGuestVfs::list_directory(
   return file_access_->list_directory(guest_absolute_path, error);
 }
 
+bool GsiGuestVfs::stat_path(
+    std::string_view guest_absolute_path, GsiGuestNodeMetadata& metadata,
+    std::string& error) const {
+  return file_access_->stat_path(guest_absolute_path, metadata, error);
+}
+
 }  // namespace zerodroid::gsi
