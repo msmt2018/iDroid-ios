@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cctype>
 #include <span>
+#include <string_view>
 #include <utility>
 
 namespace zerodroid::gsi {
