@@ -98,7 +98,9 @@ void test_concurrent_find_insert_and_invalidate() {
             found->inode != identity.inode) {
           failed.store(true, std::memory_order_relaxed);
         }
-        if ((iteration % 7) == 0) cache.invalidate(identity);
+        if ((iteration % 7) == 0) {
+          (void)cache.invalidate(identity);
+        }
       }
     });
   }
