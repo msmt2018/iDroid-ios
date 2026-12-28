@@ -60,6 +60,30 @@ class SetRollbackGuard final {
   bool committed_ = false;
 };
 
+class ZipPartitionDigestSink final : public ZipOutputSink {
+ public:
+  explicit ZipPartitionDigestSink(
+      std::function<bool(std::span<const std::uint8_t>, std::string&)> writer)
+      : writer_(std::move(writer)) {}
+
+  bool write(std::span<const std::uint8_t> bytes) override {
+    if (!writer_(bytes, error_)) return false;
+    digest_.update(bytes);
+    written_ += bytes.size();
+    return true;
+  }
+
+  [[nodiscard]] std::uint64_t written() const noexcept { return written_; }
+  [[nodiscard]] std::string finish_digest() noexcept { return digest_.finish(); }
+  [[nodiscard]] const std::string& error() const noexcept { return error_; }
+
+ private:
+  std::function<bool(std::span<const std::uint8_t>, std::string&)> writer_;
+  Sha256 digest_;
+  std::uint64_t written_ = 0;
+  std::string error_;
+};
+
 bool is_cancelled(const GsiPartitionImportOptions& options) noexcept {
   return options.cancellation != nullptr &&
          options.cancellation->load(std::memory_order_relaxed);
@@ -251,6 +275,190 @@ GsiPartitionImportResult GsiPartitionImportExecution::execute(
     return failure(exception.what(), GsiPartitionImportPhase::kFailed);
   } catch (...) {
     return failure("Unknown exception during atomic partition import",
+                   GsiPartitionImportPhase::kFailed);
+  }
+}
+
+
+GsiPartitionImportResult GsiPartitionImportExecution::execute_zip(
+    const std::shared_ptr<const GsiImportPlan>& plan,
+    const ZipArchive& archive,
+    const ZipRawDeflateDecoder* deflate_decoder,
+    GsiPartitionSetImportStorage& storage,
+    const GsiPartitionImportOptions& options) const {
+  try {
+    if (!plan) {
+      return failure("A validated GSI import plan is required",
+                     GsiPartitionImportPhase::kFailed);
+    }
+    if (plan->descriptor().container_format != ContainerFormat::kZipArchive) {
+      return failure("Import plan container format is not ZIP",
+                     GsiPartitionImportPhase::kFailed);
+    }
+    const auto& planned = plan->partition_digests();
+    if (planned.empty() || options.buffer_bytes == 0 ||
+        options.buffer_bytes > 1024U * 1024U ||
+        options.maximum_total_bytes == 0) {
+      return failure("ZIP partition import plan or limits are invalid",
+                     GsiPartitionImportPhase::kFailed);
+    }
+
+    constexpr std::string_view kPartitionNames[] = {
+        "system", "vendor", "system_ext", "product", "odm"};
+    std::size_t archive_partition_count = 0;
+    for (const auto name : kPartitionNames) {
+      if (archive.find_partition_image(name) != nullptr) {
+        ++archive_partition_count;
+      }
+    }
+    if (archive_partition_count != planned.size()) {
+      return failure("ZIP partition member count does not match the validated plan",
+                     GsiPartitionImportPhase::kFailed);
+    }
+
+    std::vector<GsiPartitionSetTransactionDescriptor> descriptors;
+    descriptors.reserve(planned.size());
+    std::uint64_t total_bytes = 0;
+    for (const auto& partition : planned) {
+      const ZipEntry* entry = archive.find_partition_image(partition.partition_name);
+      if (entry == nullptr || entry->uncompressed_size != partition.image_size_bytes) {
+        return failure(partition.partition_name +
+                           ": ZIP member is missing or its expanded size differs from the plan",
+                       GsiPartitionImportPhase::kFailed);
+      }
+      if (partition.image_size_bytes >
+          options.maximum_total_bytes -
+              std::min(options.maximum_total_bytes, total_bytes)) {
+        return failure("ZIP partition set exceeds configured aggregate image limit",
+                       GsiPartitionImportPhase::kFailed);
+      }
+      total_bytes += partition.image_size_bytes;
+      descriptors.push_back({partition.partition_name,
+                              partition.image_size_bytes,
+                              partition.filesystem_format,
+                              partition.sha256});
+    }
+    if (total_bytes == 0 || total_bytes > options.maximum_total_bytes) {
+      return failure("ZIP partition set has an invalid aggregate image size",
+                     GsiPartitionImportPhase::kFailed);
+    }
+    if (is_cancelled(options)) {
+      return failure("ZIP partition import cancelled before transaction",
+                     GsiPartitionImportPhase::kCancelled, true);
+    }
+
+    publish(options, GsiPartitionImportPhase::kValidating, {}, 0, total_bytes,
+            0, total_bytes, 0, descriptors.size());
+    std::string error;
+    auto transaction = storage.begin_partition_set(descriptors, error);
+    if (!transaction) {
+      return failure(error.empty() ? "Unable to begin ZIP partition-set transaction"
+                                   : std::move(error),
+                     GsiPartitionImportPhase::kFailed);
+    }
+    SetRollbackGuard rollback(*transaction);
+    publish(options, GsiPartitionImportPhase::kPreparing, {}, 0, total_bytes,
+            0, total_bytes, 0, descriptors.size());
+
+    std::uint64_t total_completed = 0;
+    std::size_t completed_partitions = 0;
+    for (const auto& partition : descriptors) {
+      const ZipEntry* entry = archive.find_partition_image(partition.partition_name);
+      if (entry == nullptr) {
+        return failure(partition.partition_name + ": ZIP member disappeared",
+                       GsiPartitionImportPhase::kFailed,
+                       false, total_completed, completed_partitions);
+      }
+      std::uint64_t partition_completed = 0;
+      publish(options, GsiPartitionImportPhase::kImporting,
+              partition.partition_name, 0, partition.image_size_bytes,
+              total_completed, total_bytes, completed_partitions,
+              descriptors.size());
+
+      ZipPartitionDigestSink sink(
+          [&](std::span<const std::uint8_t> bytes, std::string& sink_error) {
+            if (is_cancelled(options)) {
+              sink_error = "ZIP partition import cancelled";
+              return false;
+            }
+            if (!transaction->write_partition(partition.partition_name,
+                                              bytes, sink_error)) {
+              if (sink_error.empty()) {
+                sink_error = "partition transaction rejected ZIP output";
+              }
+              return false;
+            }
+            partition_completed += bytes.size();
+            total_completed += bytes.size();
+            publish(options, GsiPartitionImportPhase::kImporting,
+                    partition.partition_name, partition_completed,
+                    partition.image_size_bytes, total_completed, total_bytes,
+                    completed_partitions, descriptors.size());
+            return true;
+          });
+      if (!archive.extract_entry(*entry, sink, deflate_decoder,
+                                 partition.image_size_bytes, error)) {
+        const bool cancelled = is_cancelled(options);
+        const std::string message = !sink.error().empty()
+                                        ? sink.error()
+                                        : (error.empty()
+                                               ? "ZIP partition extraction failed"
+                                               : error);
+        return failure(partition.partition_name + ": " + message,
+                       cancelled ? GsiPartitionImportPhase::kCancelled
+                                 : GsiPartitionImportPhase::kFailed,
+                       cancelled, total_completed, completed_partitions);
+      }
+      if (sink.written() != partition.image_size_bytes) {
+        return failure(partition.partition_name +
+                           ": ZIP expanded byte count differs from the plan",
+                       GsiPartitionImportPhase::kFailed, false,
+                       total_completed, completed_partitions);
+      }
+      publish(options, GsiPartitionImportPhase::kVerifying,
+              partition.partition_name, partition_completed,
+              partition.image_size_bytes, total_completed, total_bytes,
+              completed_partitions, descriptors.size());
+      if (!digest_matches(partition.sha256, sink.finish_digest())) {
+        return failure(partition.partition_name +
+                           ": expanded SHA-256 does not match the validated import plan",
+                       GsiPartitionImportPhase::kFailed, false,
+                       total_completed, completed_partitions);
+      }
+      ++completed_partitions;
+    }
+
+    if (is_cancelled(options)) {
+      return failure("ZIP partition import cancelled before atomic commit",
+                     GsiPartitionImportPhase::kCancelled, true,
+                     total_completed, completed_partitions);
+    }
+    publish(options, GsiPartitionImportPhase::kCommitting, {}, total_bytes,
+            total_bytes, total_completed, total_bytes,
+            completed_partitions, descriptors.size());
+    if (!rollback.commit(error)) {
+      return failure(error.empty() ? "Atomic ZIP partition-set commit failed"
+                                   : std::move(error),
+                     GsiPartitionImportPhase::kFailed, false,
+                     total_completed, completed_partitions);
+    }
+    try {
+      publish(options, GsiPartitionImportPhase::kCompleted, {}, total_bytes,
+              total_bytes, total_completed, total_bytes,
+              completed_partitions, descriptors.size());
+    } catch (...) {
+      // The committed generation cannot be rolled back by an observer.
+    }
+    return {.success = true,
+            .cancelled = false,
+            .final_phase = GsiPartitionImportPhase::kCompleted,
+            .imported_bytes = total_completed,
+            .imported_partitions = completed_partitions,
+            .error = {}};
+  } catch (const std::exception& exception) {
+    return failure(exception.what(), GsiPartitionImportPhase::kFailed);
+  } catch (...) {
+    return failure("Unknown exception during ZIP partition import",
                    GsiPartitionImportPhase::kFailed);
   }
 }
