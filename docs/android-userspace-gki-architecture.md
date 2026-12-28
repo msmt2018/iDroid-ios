@@ -233,3 +233,18 @@ A milestone is not complete merely because a shell or one ELF executable starts.
 Follow the repository's `AGENTS.md` and `CONTRIBUTING.md`. Keep the existing iDroid GPL-3.0-or-later source boundary. Do not copy code from proprietary firmware, vendor binaries, or incompatible upstream projects. Android/AOSP interface behavior may be studied and implemented with documented provenance; imported upstream code must retain its license and notices and be reviewed for compatibility.
 
 This document is an architecture baseline. It does not claim that any GSI version currently boots in this repository.
+
+
+## 14. ARM64 ELF loader baseline
+
+The independent `android/guest-kernel/arm64` target now contains a bounded
+ELF64 little-endian AArch64 program-header parser. It accepts ET_EXEC and
+ET_DYN images and produces a load plan rather than mapping or executing memory.
+It validates the ELF identity and machine, header/table bounds, PT_LOAD file
+and memory extents, alignment, segment overlap, executable entry-point
+coverage, W^X, interpreter path shape, and configured memory limits.
+
+This is the first loader stage only. It does not yet map guest pages, apply
+relocations, resolve `PT_INTERP`, build the initial stack/auxv, establish
+Bionic linker namespaces, or transfer control to guest instructions. A load
+plan is not evidence that an Android binary can execute.

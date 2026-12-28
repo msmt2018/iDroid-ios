@@ -8,10 +8,12 @@ on:
       - "**"
     paths:
       - "android/gsi/**"
+      - "android/guest-kernel/**"
       - ".github/workflows/gsi-native.yml"
   pull_request:
     paths:
       - "android/gsi/**"
+      - "android/guest-kernel/**"
       - ".github/workflows/gsi-native.yml"
   workflow_dispatch:
 
@@ -40,6 +42,18 @@ jobs:
 
       - name: Build
         run: cmake --build build/gsi --parallel 2
+
+      - name: Configure ARM64 Guest ELF loader
+        run: |
+          cmake -S android/guest-kernel/arm64 -B build/guest-arm64 -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DBUILD_TESTING=ON
+
+      - name: Build ARM64 Guest ELF loader
+        run: cmake --build build/guest-arm64 --parallel 2
+
+      - name: Test ARM64 Guest ELF loader
+        run: ctest --test-dir build/guest-arm64 --output-on-failure
 
       - name: Generate real filesystem fixtures
         shell: bash
