@@ -55,6 +55,12 @@ bool read_exact(const ZipRandomAccessSource& source, std::uint64_t offset,
          end <= source.size() && source.read_at(offset, destination);
 }
 
+bool is_partition_image_name(std::string_view name) noexcept {
+  return name == "system.img" || name == "vendor.img" ||
+         name == "system_ext.img" || name == "product.img" ||
+         name == "odm.img";
+}
+
 bool safe_archive_name(std::string_view name, bool& is_directory) noexcept {
   if (name.empty() || name.size() > kMaxNameBytes || name.front() == '/' ||
       name.find('\\') != std::string_view::npos ||
@@ -398,17 +404,22 @@ ZipArchiveParseResult ZipArchive::open(
     }
     local_ranges.emplace_back(local_offset, local_record_end);
 
-    if (name == "system.img") {
-      if (archive.system_image_index_.has_value()) {
-        return {.error = ZipArchiveError{"Duplicate system.img entries are forbidden",
-                                         central_offset + cursor}};
-      }
+    if (is_partition_image_name(name)) {
       if (is_directory || uncompressed == 0 ||
           uncompressed > kMaxSystemImageBytes) {
-        return {.error = ZipArchiveError{"system.img size or type is invalid",
+        return {.error = ZipArchiveError{"ZIP partition image size or type is invalid",
                                          central_offset + cursor}};
       }
-      archive.system_image_index_ = archive.entries_.size();
+      const bool duplicate_partition = std::any_of(
+          archive.entries_.begin(), archive.entries_.end(),
+          [&name](const ZipEntry& entry) { return entry.name == name; });
+      if (duplicate_partition) {
+        return {.error = ZipArchiveError{"Duplicate ZIP partition image entries are forbidden",
+                                         central_offset + cursor}};
+      }
+      if (name == "system.img") {
+        archive.system_image_index_ = archive.entries_.size();
+      }
     }
 
     archive.entries_.push_back(ZipEntry{
@@ -449,11 +460,99 @@ std::span<const ZipEntry> ZipArchive::entries() const noexcept {
 }
 
 const ZipEntry* ZipArchive::find_system_image() const noexcept {
-  if (!system_image_index_.has_value() ||
-      *system_image_index_ >= entries_.size()) {
+  return find_partition_image("system");
+}
+
+const ZipEntry* ZipArchive::find_partition_image(
+    std::string_view partition_name) const noexcept {
+  if (partition_name != "system" && partition_name != "vendor" &&
+      partition_name != "system_ext" && partition_name != "product" &&
+      partition_name != "odm") {
     return nullptr;
   }
-  return &entries_[*system_image_index_];
+  const std::string expected = std::string(partition_name) + ".img";
+  const auto found = std::find_if(
+      entries_.begin(), entries_.end(),
+      [&expected](const ZipEntry& entry) { return entry.name == expected; });
+  return found == entries_.end() ? nullptr : &*found;
+}
+
+bool ZipArchive::extract_entry(
+    const ZipEntry& entry, ZipOutputSink& output,
+    const ZipRawDeflateDecoder* deflate_decoder,
+    std::uint64_t maximum_output_bytes, std::string& error) const {
+  const auto owned = std::find_if(
+      entries_.begin(), entries_.end(),
+      [&entry](const ZipEntry& candidate) {
+        return candidate.local_header_offset == entry.local_header_offset &&
+               candidate.name == entry.name;
+      });
+  if (owned == entries_.end() || entry.is_directory ||
+      !is_partition_image_name(entry.name)) {
+    error = "ZIP entry is not a validated partition image from this archive";
+    return false;
+  }
+  if (entry.uncompressed_size > maximum_output_bytes) {
+    error = "ZIP partition image exceeds configured extraction limit";
+    return false;
+  }
+
+  std::array<std::uint8_t, kLocalFixedSize> local{};
+  if (!read_exact(*source_, entry.local_header_offset, local)) {
+    error = "Unable to reread ZIP partition local header";
+    return false;
+  }
+  const std::uint64_t data_offset =
+      entry.local_header_offset + kLocalFixedSize +
+      u16(local.data() + 26) + u16(local.data() + 28);
+  CheckedCrcSink checked_output(output, entry.uncompressed_size);
+  bool decoded = false;
+  if (entry.compression_method == 0) {
+    std::vector<std::uint8_t> buffer(kIoChunkBytes);
+    std::uint64_t consumed = 0;
+    while (consumed < entry.compressed_size) {
+      const std::size_t count = static_cast<std::size_t>(
+          std::min<std::uint64_t>(buffer.size(),
+                                  entry.compressed_size - consumed));
+      if (!read_exact(*source_, data_offset + consumed,
+                      std::span<std::uint8_t>(buffer.data(), count))) {
+        error = "Unable to read stored ZIP partition image data";
+        return false;
+      }
+      if (!checked_output.write(
+              std::span<const std::uint8_t>(buffer.data(), count))) {
+        error = checked_output.error();
+        return false;
+      }
+      consumed += count;
+    }
+    decoded = true;
+  } else if (entry.compression_method == 8) {
+    if (deflate_decoder == nullptr) {
+      error = "DEFLATE ZIP partition image requires a raw-DEFLATE decoder";
+      return false;
+    }
+    decoded = deflate_decoder->decode(*source_, data_offset,
+                                      entry.compressed_size,
+                                      entry.uncompressed_size,
+                                      checked_output, error);
+  } else {
+    error = "Unsupported ZIP partition image compression method";
+    return false;
+  }
+  if (!decoded) {
+    if (error.empty()) {
+      error = checked_output.error().empty()
+                  ? "ZIP partition image decompression failed"
+                  : checked_output.error();
+    }
+    return false;
+  }
+  if (!checked_output.finish(entry.crc32)) {
+    error = checked_output.error();
+    return false;
+  }
+  return true;
 }
 
 bool ZipArchive::extract_system_image(
@@ -464,64 +563,8 @@ bool ZipArchive::extract_system_image(
     error = "system.img entry is unavailable";
     return false;
   }
-  if (entry->uncompressed_size > maximum_output_bytes) {
-    error = "system.img exceeds configured extraction limit";
-    return false;
-  }
-
-  std::array<std::uint8_t, kLocalFixedSize> local{};
-  if (!read_exact(*source_, entry->local_header_offset, local)) {
-    error = "Unable to reread system.img local header";
-    return false;
-  }
-  const std::uint64_t data_offset =
-      entry->local_header_offset + kLocalFixedSize +
-      u16(local.data() + 26) + u16(local.data() + 28);
-  CheckedCrcSink checked_output(output, entry->uncompressed_size);
-  bool decoded = false;
-  if (entry->compression_method == 0) {
-    std::vector<std::uint8_t> buffer(kIoChunkBytes);
-    std::uint64_t consumed = 0;
-    while (consumed < entry->compressed_size) {
-      const std::size_t count = static_cast<std::size_t>(
-          std::min<std::uint64_t>(buffer.size(), entry->compressed_size - consumed));
-      if (!read_exact(*source_, data_offset + consumed,
-                      std::span<std::uint8_t>(buffer.data(), count))) {
-        error = "Unable to read stored system.img data";
-        return false;
-      }
-      if (!checked_output.write(std::span<const std::uint8_t>(buffer.data(), count))) {
-        error = checked_output.error();
-        return false;
-      }
-      consumed += count;
-    }
-    decoded = true;
-  } else if (entry->compression_method == 8) {
-    if (deflate_decoder == nullptr) {
-      error = "DEFLATE system.img requires a raw-DEFLATE decoder";
-      return false;
-    }
-    decoded = deflate_decoder->decode(*source_, data_offset,
-                                      entry->compressed_size,
-                                      entry->uncompressed_size,
-                                      checked_output, error);
-  } else {
-    error = "Unsupported system.img compression method";
-    return false;
-  }
-  if (!decoded) {
-    if (error.empty()) {
-      error = checked_output.error().empty() ? "system.img decompression failed"
-                                             : checked_output.error();
-    }
-    return false;
-  }
-  if (!checked_output.finish(entry->crc32)) {
-    error = checked_output.error();
-    return false;
-  }
-  return true;
+  return extract_entry(*entry, output, deflate_decoder,
+                       maximum_output_bytes, error);
 }
 
 }  // namespace zerodroid::gsi
