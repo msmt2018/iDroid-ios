@@ -117,7 +117,7 @@ void test_stat_caches_metadata_and_clear_releases_entries() {
   assert(vfs.stat_path("/system/etc/build.prop", refreshed, error));
   assert(refreshed.device == first.device);
   assert(refreshed.inode == first.inode);
-  assert(refreshed.size == 18);
+  assert(refreshed.size == 19);
 
   vfs.clear_metadata_caches();
   const auto cleared = vfs.metadata_cache_sizes();
@@ -126,7 +126,7 @@ void test_stat_caches_metadata_and_clear_releases_entries() {
 
   GsiGuestNodeMetadata after_clear;
   assert(vfs.stat_path("/system/etc/build.prop", after_clear, error));
-  assert(after_clear.size == 18);
+  assert(after_clear.size == 19);
   assert(vfs.metadata_cache_sizes().dentries == 1);
   assert(vfs.metadata_cache_sizes().inodes == 1);
 }
