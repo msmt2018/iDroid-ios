@@ -64,6 +64,19 @@ bool GsiGuestVfs::stat_path(std::string_view path,
   error.clear();
   return true;
 }
+std::size_t GsiGuestVfs::invalidate_directory_entries(
+    std::string_view path, std::string& error) const {
+  GsiGuestNodeMetadata metadata;
+  if (!file_access_->stat_path(path, metadata, error)) return 0;
+  if (metadata.type != GsiGuestDirectoryEntryType::kDirectory) {
+    error = "Guest dentry invalidation target is not a directory";
+    return 0;
+  }
+  const std::size_t removed = dentry_cache_.invalidate_parent(
+      mount_instance_, metadata.device, metadata.inode);
+  error.clear();
+  return removed;
+}
 void GsiGuestVfs::clear_metadata_caches() noexcept {
   dentry_cache_.clear();
   inode_cache_.clear();

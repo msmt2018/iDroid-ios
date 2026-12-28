@@ -38,6 +38,8 @@ class GsiGuestVfs final {
   [[nodiscard]] bool stat_path(std::string_view guest_absolute_path,
                                GsiGuestNodeMetadata& metadata,
                                std::string& error) const;
+  [[nodiscard]] std::size_t invalidate_directory_entries(
+      std::string_view guest_absolute_path, std::string& error) const;
   void clear_metadata_caches() noexcept;
   [[nodiscard]] GsiGuestVfsCacheSizes metadata_cache_sizes() const noexcept;
   [[nodiscard]] std::uint64_t mount_instance() const noexcept;

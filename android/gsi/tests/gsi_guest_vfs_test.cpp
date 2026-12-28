@@ -174,6 +174,38 @@ void test_directory_listing_is_sorted_and_bounded_by_actual_entries() {
   assert(entries[2].type == GsiGuestDirectoryEntryType::kRegularFile);
 }
 
+void test_dentry_invalidation_is_scoped_to_parent_identity() {
+  TemporaryDirectory system;
+  TemporaryDirectory vendor;
+  assert(::mkdir((system.path() + "/first").c_str(), 0700) == 0);
+  assert(::mkdir((system.path() + "/second").c_str(), 0700) == 0);
+  write_file(system.path() + "/first/build.prop", "first");
+  write_file(system.path() + "/second/build.prop", "second");
+
+  GsiGuestVfs vfs(make_access(system, vendor), 811);
+  std::string error;
+  GsiGuestNodeMetadata first;
+  GsiGuestNodeMetadata second;
+  assert(vfs.stat_path("/system/first/build.prop", first, error));
+  assert(vfs.stat_path("/system/second/build.prop", second, error));
+  assert(vfs.metadata_cache_sizes().dentries == 2);
+
+  const std::size_t removed =
+      vfs.invalidate_directory_entries("/system/first", error);
+  assert(error.empty());
+  assert(removed == 1);
+  assert(vfs.metadata_cache_sizes().dentries == 1);
+
+  GsiGuestNodeMetadata second_again;
+  assert(vfs.stat_path("/system/second/build.prop", second_again, error));
+  assert(second_again.inode == second.inode);
+  assert(vfs.metadata_cache_sizes().dentries == 1);
+
+  assert(vfs.invalidate_directory_entries("/system/first/build.prop", error) == 0);
+  assert(!error.empty());
+  assert(vfs.metadata_cache_sizes().dentries == 1);
+}
+
 void test_partition_root_stat_has_no_dentry_entry() {
   TemporaryDirectory system;
   TemporaryDirectory vendor;
@@ -197,5 +229,6 @@ int main() {
   test_symlink_is_reported_but_never_followed();
   test_directory_listing_is_sorted_and_bounded_by_actual_entries();
   test_partition_root_stat_has_no_dentry_entry();
+  test_dentry_invalidation_is_scoped_to_parent_identity();
   return 0;
 }
