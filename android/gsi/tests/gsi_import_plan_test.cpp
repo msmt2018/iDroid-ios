@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "zerodroid/gsi/gsi_import_plan.h"
+#include "support/memory_ext4_image.h"
 
 #include <algorithm>
 #include <cassert>
@@ -16,41 +17,7 @@ namespace {
 
 using namespace zerodroid::gsi;
 
-class MemoryImage final : public GuestImageSource {
- public:
-  MemoryImage() : bytes(16384, 0) {
-    put32(1024 + 4, 4);
-    put32(1024 + 24, 2);
-    put16(1024 + 56, 0xEF53);
-    put32(1024 + 96, 0);
-  }
-
-  std::uint64_t size() const noexcept override { return bytes.size(); }
-
-  bool read_at(std::uint64_t offset, void* destination, std::size_t length,
-               std::string& error) const override {
-    if (offset > bytes.size() || length > bytes.size() - offset) {
-      error = "out of range";
-      return false;
-    }
-    std::copy_n(bytes.data() + static_cast<std::size_t>(offset), length,
-                static_cast<std::uint8_t*>(destination));
-    return true;
-  }
-
-  void put16(std::size_t offset, std::uint16_t value) {
-    bytes[offset] = static_cast<std::uint8_t>(value);
-    bytes[offset + 1] = static_cast<std::uint8_t>(value >> 8U);
-  }
-
-  void put32(std::size_t offset, std::uint32_t value) {
-    for (unsigned i = 0; i < 4; ++i) {
-      bytes[offset + i] = static_cast<std::uint8_t>(value >> (i * 8U));
-    }
-  }
-
-  std::vector<std::uint8_t> bytes;
-};
+using MemoryImage = zerodroid::gsi::test_support::MemoryExt4Image;
 
 class MemoryMetadata final : public GsiMetadataSource {
  public:
@@ -98,29 +65,27 @@ GsiImportPlanRequest make_request(MemoryImage& system,
   return request;
 }
 
-void test_rejects_unbound_external_metadata() {
+void test_uses_metadata_embedded_in_validated_image() {
   MemoryImage system;
   auto external_metadata = make_system_metadata();
   auto request = make_request(system, external_metadata);
   const auto result = GsiImportPlanBuilder{}.build(request);
-  assert(!result.success);
-  assert(result.plan == nullptr);
-  assert(!result.errors.empty());
-  assert(result.errors.front().find("metadata reader rejected") !=
-         std::string::npos ||
-         result.errors.front().find("build.prop") != std::string::npos);
+  assert(result.success);
+  assert(result.plan != nullptr);
+  assert(result.plan->descriptor().release.api_level == 27);
+  assert(result.plan->image_analysis().release.api_level == 27);
 }
 
 void test_rejects_non_arm64_system() {
-  MemoryImage system;
+  MemoryImage system(
+      "ro.build.version.release=8.1\n"
+      "ro.build.version.sdk=27\n"
+      "ro.build.version.codename=REL\n"
+      "ro.build.fingerprint=aosp/zerodroid/arm64:8.1.0/OPM1/123:userdebug/test-keys\n"
+      "ro.product.cpu.abilist=armeabi-v7a\n"
+      "ro.product.cpu.abi=armeabi-v7a\n"
+      "ro.treble.enabled=false\n");
   auto metadata = make_system_metadata();
-  metadata.files["/build.prop"].replace(
-      metadata.files["/build.prop"].find("arm64-v8a,armeabi-v7a"),
-      std::string("arm64-v8a,armeabi-v7a").size(), "armeabi-v7a");
-  metadata.files["/build.prop"].replace(
-      metadata.files["/build.prop"].find("ro.product.cpu.abi=arm64-v8a"),
-      std::string("ro.product.cpu.abi=arm64-v8a").size(),
-      "ro.product.cpu.abi=armeabi-v7a");
   const auto result = GsiImportPlanBuilder{}.build(make_request(system, metadata));
   assert(!result.success);
   assert(!result.errors.empty());
@@ -170,7 +135,7 @@ void test_rejects_mutable_source() {
 }  // namespace
 
 int main() {
-  test_rejects_unbound_external_metadata();
+  test_uses_metadata_embedded_in_validated_image();
   test_rejects_non_arm64_system();
   test_rejects_missing_system_partition();
   test_rejects_invalid_digest();
