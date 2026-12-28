@@ -75,7 +75,7 @@ std::string sha256(const std::vector<std::uint8_t>& bytes) {
 std::shared_ptr<const GsiImportPlan> make_plan(
     MemoryImage& system, MemoryImage& vendor, Metadata& metadata) {
   metadata.files["/etc/vintf/compatibility_matrix.xml"] =
-      "<compatibility-matrix version=\\"2.0\\" type=\\"framework\\"></compatibility-matrix>";
+      "<compatibility-matrix version=\"2.0\" type=\"framework\"></compatibility-matrix>";
   metadata.files["/build.prop"] =
       "ro.build.version.release=8.1\n"
       "ro.build.version.sdk=27\n"
