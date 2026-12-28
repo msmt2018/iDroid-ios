@@ -221,4 +221,4 @@ GsiImportExecutionResult GsiImportExecution::execute(
   return failure("Unknown exception from GSI import callback or execution", GsiImportExecutionPhase::kFailed);
 }
 
-
+}  // namespace zerodroid::gsi
