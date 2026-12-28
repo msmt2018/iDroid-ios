@@ -45,6 +45,8 @@ class GsiGuestVfs final {
   [[nodiscard]] std::uint64_t mount_instance() const noexcept;
 
  private:
+  void cache_lookup(const GsiGuestNodeLookup& lookup) const;
+
   std::unique_ptr<GsiGuestFileAccess> file_access_;
   const std::uint64_t mount_instance_;
   mutable GsiGuestDentryCache dentry_cache_;

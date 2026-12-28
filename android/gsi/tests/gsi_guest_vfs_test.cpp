@@ -172,6 +172,14 @@ void test_directory_listing_is_sorted_and_bounded_by_actual_entries() {
   assert(entries[1].type == GsiGuestDirectoryEntryType::kDirectory);
   assert(entries[2].name == "zeta");
   assert(entries[2].type == GsiGuestDirectoryEntryType::kRegularFile);
+  assert(entries[0].size == 1);
+  const auto cached = vfs.metadata_cache_sizes();
+  assert(cached.dentries == 3);
+  assert(cached.inodes == 3);
+  assert(vfs.invalidate_directory_entries("/system/bin", error) == 3);
+  assert(error.empty());
+  assert(vfs.metadata_cache_sizes().dentries == 0);
+  assert(vfs.metadata_cache_sizes().inodes == 3);
 }
 
 void test_dentry_invalidation_is_scoped_to_parent_identity() {

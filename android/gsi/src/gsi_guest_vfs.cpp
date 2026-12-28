@@ -39,28 +39,50 @@ std::unique_ptr<GsiGuestFileHandle> GsiGuestVfs::open_file_read_only(
 }
 std::vector<GsiGuestDirectoryEntry> GsiGuestVfs::list_directory(
     std::string_view path, std::string& error) const {
-  return file_access_->list_directory(path, error);
+  auto entries = file_access_->list_directory(path, error);
+  if (!error.empty()) return {};
+
+  std::string child_path(path);
+  if (child_path.empty() || child_path.back() != '/') child_path.push_back('/');
+  for (auto& entry : entries) {
+    const std::size_t base_size = child_path.size();
+    child_path.append(entry.name);
+    GsiGuestNodeLookup lookup;
+    if (!file_access_->stat_path_with_parent(child_path, lookup, error)) {
+      return {};
+    }
+    cache_lookup(lookup);
+    entry.type = lookup.metadata.type;
+    entry.size = lookup.metadata.size;
+    child_path.resize(base_size);
+  }
+  error.clear();
+  return entries;
+}
+void GsiGuestVfs::cache_lookup(const GsiGuestNodeLookup& lookup) const {
+  const GsiGuestInodeIdentity identity{lookup.metadata.device,
+                                       lookup.metadata.inode};
+  const auto inode_hit = inode_cache_.find(identity);
+  if (!inode_hit || !same_metadata(*inode_hit, lookup.metadata)) {
+    inode_cache_.insert(lookup.metadata);
+  }
+  if (lookup.parent) {
+    const GsiGuestDentryKey key{mount_instance_, lookup.parent->device,
+                                lookup.parent->inode, lookup.name};
+    const auto hit = dentry_cache_.find(key);
+    if (!hit || !hit->metadata ||
+        !same_metadata(*hit->metadata, lookup.metadata)) {
+      dentry_cache_.insert_positive(key, lookup.metadata);
+    }
+  }
 }
 bool GsiGuestVfs::stat_path(std::string_view path,
                             GsiGuestNodeMetadata& metadata,
                             std::string& error) const {
   GsiGuestNodeLookup lookup;
   if (!file_access_->stat_path_with_parent(path, lookup, error)) return false;
-  const GsiGuestInodeIdentity identity{lookup.metadata.device, lookup.metadata.inode};
-  const auto inode_hit = inode_cache_.find(identity);
-  if (inode_hit && same_metadata(*inode_hit, lookup.metadata)) metadata = *inode_hit;
-  else {
-    metadata = lookup.metadata;
-    inode_cache_.insert(metadata);
-  }
-  if (lookup.parent) {
-    const GsiGuestDentryKey key{mount_instance_, lookup.parent->device,
-                                lookup.parent->inode, lookup.name};
-    const auto hit = dentry_cache_.find(key);
-    if (!hit || !hit->metadata || !same_metadata(*hit->metadata, lookup.metadata)) {
-      dentry_cache_.insert_positive(key, lookup.metadata);
-    }
-  }
+  metadata = lookup.metadata;
+  cache_lookup(lookup);
   error.clear();
   return true;
 }
