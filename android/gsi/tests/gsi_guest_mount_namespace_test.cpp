@@ -90,6 +90,18 @@ void test_rejects_invalid_mount_descriptors() {
   const std::vector<GsiGuestMountedPartition> unknown = {
       {"userdata", "/guest/userdata"}};
   assert(!GsiGuestMountNamespace::create(unknown, error).has_value());
+
+  const std::vector<GsiGuestMountedPartition> host_path = {
+      {"system", "/etc"}};
+  assert(!GsiGuestMountNamespace::create(host_path, error).has_value());
+
+  const std::vector<GsiGuestMountedPartition> mismatched_root = {
+      {"system", "/guest/vendor"}};
+  assert(!GsiGuestMountNamespace::create(mismatched_root, error).has_value());
+
+  const std::vector<GsiGuestMountedPartition> nested_root = {
+      {"system", "/guest/system/subdir"}};
+  assert(!GsiGuestMountNamespace::create(nested_root, error).has_value());
 }
 
 }  // namespace

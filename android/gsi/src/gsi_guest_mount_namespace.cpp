@@ -22,28 +22,14 @@ bool is_allowed_partition(std::string_view name) noexcept {
          kAllowedPartitions.end();
 }
 
-bool is_safe_mount_point(std::string_view path) noexcept {
-  if (path.size() < 2 || path.front() != '/' || path.back() == '/') {
+bool is_safe_mount_point(std::string_view partition_name,
+                         std::string_view path) noexcept {
+  if (path.size() != partition_name.size() + 7 ||
+      path.substr(0, 7) != "/guest/" ||
+      path.substr(7) != partition_name) {
     return false;
   }
-  if (path.find('\0') != std::string_view::npos ||
-      path.find('\\') != std::string_view::npos) {
-    return false;
-  }
-
-  std::size_t offset = 1;
-  while (offset <= path.size()) {
-    const auto separator = path.find('/', offset);
-    const auto end = separator == std::string_view::npos ? path.size() : separator;
-    const auto component = path.substr(offset, end - offset);
-    if (component.empty() || component == "." || component == ".." ||
-        component.size() > kMaximumComponentLength) {
-      return false;
-    }
-    if (separator == std::string_view::npos) break;
-    offset = separator + 1;
-  }
-  return true;
+  return is_allowed_partition(partition_name);
 }
 
 bool normalize_guest_path(std::string_view input, std::string& normalized,
@@ -120,7 +106,7 @@ std::optional<GsiGuestMountNamespace> GsiGuestMountNamespace::create(
       error = "Unsupported guest partition name: " + partition.partition_name;
       return std::nullopt;
     }
-    if (!is_safe_mount_point(partition.mount_point)) {
+    if (!is_safe_mount_point(partition.partition_name, partition.mount_point)) {
       error = "Invalid backend mount point for partition: " +
               partition.partition_name;
       return std::nullopt;

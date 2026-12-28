@@ -205,3 +205,27 @@ The ext4 layout is based on the Linux kernel ext4 on-disk documentation and
 upstream `fs/ext4/ext4.h` / `fs/ext4/ext4_extents.h` structures. The reader is
 a bounded metadata extraction primitive, not a full ext4 implementation or a
 proof that an image is safe or bootable.
+
+
+## Guest mount namespace path isolation
+
+`GsiGuestMountCoordinator` mounts present partitions read-only in dependency
+order and unmounts them in reverse order. `GsiGuestMountNamespace` builds a
+logical guest path map only from the coordinator's mounted-partition snapshot.
+Guest paths such as `/system/bin/linker64` resolve to a partition identity,
+its fixed backend mount point, and a partition-relative path.
+
+The namespace accepts only the supported partition names and the canonical
+mount point `/guest/<partition-name>`. A caller cannot supply a host path such
+as `/etc`, substitute another partition's root, or select a nested mount root.
+Guest path normalization rejects non-absolute paths, parent traversal,
+backslashes, embedded NULs, overlong paths, and references to partitions that
+are not mounted. Repeated separators and current-directory components are
+normalized.
+
+This is lexical routing, not a secure file-open implementation. The eventual
+platform file-access backend must resolve each relative component beneath an
+already-open partition root, refuse symlink following (or prove the resolved
+descriptor remains beneath that root), use descriptor-relative operations, and
+avoid check-then-open races. The namespace must never be treated as a substitute
+for those filesystem-level controls.
