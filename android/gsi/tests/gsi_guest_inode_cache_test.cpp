@@ -94,8 +94,10 @@ void test_concurrent_find_insert_and_invalidate() {
         const GsiGuestInodeIdentity identity{worker + 1, inode};
         cache.insert(metadata(identity.device, identity.inode, iteration));
         const auto found = cache.find(identity);
-        if (!found.has_value() || found->device != identity.device ||
-            found->inode != identity.inode) {
+        // A bounded cache may evict this entry under concurrent pressure.
+        // A miss is therefore valid; any hit must still match the requested identity.
+        if (found.has_value() &&
+            (found->device != identity.device || found->inode != identity.inode)) {
           failed.store(true, std::memory_order_relaxed);
         }
         if ((iteration % 7) == 0) {

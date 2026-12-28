@@ -144,7 +144,12 @@ void test_concurrent_operations() {
           cache.insert_negative(entry);
         }
         const auto found = cache.find(entry);
-        if (!found.has_value()) failed.store(true, std::memory_order_relaxed);
+        // Other workers can evict this key from the bounded LRU between insert and
+        // lookup. A miss is valid; a positive hit must retain the worker's device.
+        if (found.has_value() && found->metadata.has_value() &&
+            found->metadata->device != worker + 10) {
+          failed.store(true, std::memory_order_relaxed);
+        }
         if ((iteration % 11) == 0) {
           (void)cache.invalidate(entry);
         }
