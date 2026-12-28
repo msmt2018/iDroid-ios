@@ -154,6 +154,55 @@ class PosixFileImageSource final : public GuestImageSource {
   std::uint64_t size_;
 };
 
+class PosixPartitionSetSnapshot final
+    : public GsiGuestPartitionSetSnapshot {
+ public:
+  PosixPartitionSetSnapshot(UniqueFd generation_fd, std::string generation,
+                           std::vector<std::string> partitions)
+      : generation_fd_(std::move(generation_fd)),
+        generation_(std::move(generation)),
+        partitions_(std::move(partitions)) {}
+
+  std::string_view generation_id() const noexcept override {
+    return generation_;
+  }
+
+  const std::vector<std::string>& partition_names() const noexcept override {
+    return partitions_;
+  }
+
+  std::unique_ptr<GuestImageSource> open_partition(
+      std::string_view partition_name, std::string& error) const override {
+    if (!valid_partition_name(partition_name) ||
+        std::find(partitions_.begin(), partitions_.end(), partition_name) ==
+            partitions_.end()) {
+      error = "Partition is not present in the pinned guest generation";
+      return nullptr;
+    }
+    const std::string name(partition_name);
+    UniqueFd image(::openat(generation_fd_.get(), name.c_str(),
+                            O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
+    if (!image) {
+      error = system_error("open pinned guest partition");
+      return nullptr;
+    }
+    struct stat status {};
+    if (::fstat(image.get(), &status) != 0 || !S_ISREG(status.st_mode) ||
+        status.st_size < 0) {
+      error = "Pinned guest partition is not a regular file";
+      return nullptr;
+    }
+    error.clear();
+    return std::make_unique<PosixFileImageSource>(
+        std::move(image), static_cast<std::uint64_t>(status.st_size));
+  }
+
+ private:
+  UniqueFd generation_fd_;
+  std::string generation_;
+  std::vector<std::string> partitions_;
+};
+
 class PosixPartitionSetTransaction final
     : public GsiPartitionSetWriteTransaction {
  public:
@@ -411,11 +460,10 @@ PosixGsiPartitionSetStorage::begin_partition_set(
       std::move(generation_fd), generation, std::move(states));
 }
 
-std::unique_ptr<GuestImageSource>
-PosixGsiPartitionSetStorage::open_current_partition(
-    std::string_view partition_name, std::string& error) const {
-  if (!valid_partition_name(partition_name) || root_directory_.empty()) {
-    error = "Invalid partition name or storage root";
+std::unique_ptr<GsiGuestPartitionSetSnapshot>
+PosixGsiPartitionSetStorage::open_current_set(std::string& error) const {
+  if (root_directory_.empty()) {
+    error = "Storage root is empty";
     return nullptr;
   }
   UniqueFd root(::open(root_directory_.c_str(),
@@ -438,7 +486,6 @@ PosixGsiPartitionSetStorage::open_current_partition(
     return nullptr;
   }
   std::array<std::uint8_t, 128> contents{};
-  std::string read_error;
   std::size_t length = 0;
   while (length < contents.size()) {
     const ssize_t count = ::read(pointer.get(), contents.data() + length,
@@ -461,6 +508,7 @@ PosixGsiPartitionSetStorage::open_current_partition(
     error = "Current generation pointer is malformed";
     return nullptr;
   }
+
   UniqueFd sets(::openat(root.get(), "sets",
                          O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
   if (!sets) {
@@ -474,22 +522,42 @@ PosixGsiPartitionSetStorage::open_current_partition(
     error = system_error("open current generation");
     return nullptr;
   }
-  const std::string name(partition_name);
-  UniqueFd image(::openat(generation_fd.get(), name.c_str(),
-                          O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
-  if (!image) {
-    error = system_error("open committed partition");
-    return nullptr;
+
+  std::vector<std::string> partitions;
+  constexpr std::string_view kPartitionNames[] = {
+      "system", "vendor", "system_ext", "product", "odm"};
+  for (const auto name : kPartitionNames) {
+    const std::string owned_name(name);
+    struct stat status {};
+    if (::fstatat(generation_fd.get(), owned_name.c_str(), &status,
+                  AT_SYMLINK_NOFOLLOW) != 0) {
+      if (errno == ENOENT) continue;
+      error = system_error("inspect committed partition");
+      return nullptr;
+    }
+    if (!S_ISREG(status.st_mode) || status.st_size < 0) {
+      error = "Committed partition entry is not a regular file";
+      return nullptr;
+    }
+    partitions.push_back(owned_name);
   }
-  struct stat status {};
-  if (::fstat(image.get(), &status) != 0 || !S_ISREG(status.st_mode) ||
-      status.st_size < 0) {
-    error = "Committed partition is not a regular file";
+  if (std::find(partitions.begin(), partitions.end(), "system") ==
+      partitions.end()) {
+    error = "Committed guest generation does not contain system";
     return nullptr;
   }
   error.clear();
-  return std::make_unique<PosixFileImageSource>(
-      std::move(image), static_cast<std::uint64_t>(status.st_size));
+  return std::make_unique<PosixPartitionSetSnapshot>(
+      std::move(generation_fd), std::move(generation),
+      std::move(partitions));
+}
+
+std::unique_ptr<GuestImageSource>
+PosixGsiPartitionSetStorage::open_current_partition(
+    std::string_view partition_name, std::string& error) const {
+  auto snapshot = open_current_set(error);
+  if (!snapshot) return nullptr;
+  return snapshot->open_partition(partition_name, error);
 }
 
 }  // namespace zerodroid::gsi
