@@ -13,6 +13,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -257,6 +258,24 @@ void test_digest_mismatch_rolls_back_transaction() {
   assert(storage.rolled_back);
 }
 
+void test_progress_callback_exception_rolls_back() {
+  MemoryImage system;
+  MemoryMetadata metadata;
+  const auto plan = make_plan(system, metadata);
+  auto source = std::make_shared<MemoryZipSource>(make_zip(system.bytes));
+  MemoryStorage storage;
+  GsiImportExecutionOptions options;
+  options.on_progress = [](const GsiImportProgress& progress) {
+    if (progress.phase == GsiImportExecutionPhase::kExtracting)
+      throw std::runtime_error("observer failure");
+  };
+  const auto result =
+      GsiImportExecution{}.execute(plan, source, storage, options);
+  assert(!result.success);
+  assert(result.final_phase == GsiImportExecutionPhase::kFailed);
+  assert(!storage.committed && storage.rolled_back);
+}
+
 void test_invalid_plan_does_not_start_transaction() {
   MemoryStorage storage;
   const auto result = GsiImportExecution{}.execute(
@@ -287,6 +306,7 @@ int main() {
   test_cancellation_rolls_back_before_commit();
   test_digest_mismatch_rolls_back_transaction();
   test_invalid_plan_does_not_start_transaction();
+  test_progress_callback_exception_rolls_back();
   test_container_format_mismatch_does_not_start_transaction();
   return 0;
 }
