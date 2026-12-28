@@ -86,6 +86,7 @@ class GsiGuestDirectoryHandle final {
   [[nodiscard]] bool read_next(std::optional<GsiGuestDirectoryEntry>& entry,
                                std::string& error);
   [[nodiscard]] bool valid() const noexcept;
+  [[nodiscard]] std::size_t entries_read() const;
 
  private:
   void* directory_ = nullptr;

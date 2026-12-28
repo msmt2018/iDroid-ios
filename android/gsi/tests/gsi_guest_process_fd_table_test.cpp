@@ -186,6 +186,40 @@ void test_directory_open_read_and_dup_share_cursor() {
   assert(table.size() == 1);
 }
 
+void test_directory_cursor_stat_and_independent_open_descriptions() {
+  TemporaryDirectory system;
+  TemporaryDirectory vendor;
+  assert(::mkdir((system.path() + "/dir").c_str(), 0700) == 0);
+  write_file(system.path() + "/dir/a", "a");
+  write_file(system.path() + "/dir/b", "b");
+  GsiGuestProcessFdTable table(make_vfs(system, vendor));
+  std::string error;
+  const int first = table.open_directory("/system/dir", GsiGuestFdFlag::kNone,
+                                         error);
+  const int duplicate = table.duplicate(first, GsiGuestFdFlag::kNone, error);
+  const int independent = table.open_directory("/system/dir",
+      GsiGuestFdFlag::kNone, error);
+  assert(first >= 0 && duplicate >= 0 && independent >= 0);
+  std::optional<GsiGuestDirectoryEntry> entry;
+  assert(table.read_directory(first, entry, error));
+  assert(entry.has_value());
+  GsiGuestFdStat stat;
+  assert(table.get_stat(duplicate, stat, error));
+  assert(stat.kind == GsiGuestFdKind::kDirectory);
+  assert(stat.offset == 0);
+  assert(stat.directory_entries_read == 1);
+  assert(table.read_directory(duplicate, entry, error));
+  assert(entry.has_value());
+  assert(table.get_stat(first, stat, error));
+  assert(stat.directory_entries_read == 2);
+  assert(table.get_stat(independent, stat, error));
+  assert(stat.directory_entries_read == 0);
+  assert(table.read_directory(independent, entry, error));
+  assert(entry.has_value());
+  assert(table.get_stat(independent, stat, error));
+  assert(stat.directory_entries_read == 1);
+}
+
 void test_directory_fd_rejects_file_io_and_file_fd_rejects_readdir() {
   TemporaryDirectory system;
   TemporaryDirectory vendor;
@@ -295,6 +329,7 @@ int main() {
   test_close_on_exec_and_descriptor_reuse();
   test_pread_does_not_change_shared_offset_and_close_all();
   test_directory_open_read_and_dup_share_cursor();
+  test_directory_cursor_stat_and_independent_open_descriptions();
   test_directory_fd_rejects_file_io_and_file_fd_rejects_readdir();
   test_empty_directory_symlink_metadata_and_no_follow_open();
   test_close_all_releases_directory_descriptors();

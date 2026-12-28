@@ -323,8 +323,17 @@ bool GsiGuestProcessFdTable::get_stat(
 
   std::lock_guard lock(description->mutex);
   output.descriptor = descriptor;
-  output.offset = description->offset;
-  output.size = description->file ? description->file->size() : 0;
+  if (description->file) {
+    output.kind = GsiGuestFdKind::kRegularFile;
+    output.offset = description->offset;
+    output.size = description->file->size();
+    output.directory_entries_read = 0;
+  } else {
+    output.kind = GsiGuestFdKind::kDirectory;
+    output.offset = 0;
+    output.size = 0;
+    output.directory_entries_read = description->directory->entries_read();
+  }
   error.clear();
   return true;
 }

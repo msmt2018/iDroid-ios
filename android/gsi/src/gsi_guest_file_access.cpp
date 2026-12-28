@@ -180,6 +180,11 @@ bool GsiGuestDirectoryHandle::valid() const noexcept {
   return directory_ != nullptr;
 }
 
+std::size_t GsiGuestDirectoryHandle::entries_read() const {
+  std::lock_guard lock(mutex_);
+  return entries_read_;
+}
+
 bool GsiGuestDirectoryHandle::read_next(
     std::optional<GsiGuestDirectoryEntry>& output, std::string& error) {
   std::lock_guard lock(mutex_);

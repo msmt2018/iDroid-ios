@@ -304,9 +304,14 @@ file read, directory-entry iteration, seek for regular files, close,
 duplicate, duplicate-to, close-on-exec, and close-all. Directory handles own
 `DIR*` streams through RAII, validate each entry with `fstatat(AT_SYMLINK_NOFOLLOW)`,
 and enforce the same 65,536-entry limit. Directory `dup` descriptors share one
-open-file description and therefore one serialized enumeration cursor; file
-read/seek operations reject directory descriptors and directory iteration
-rejects regular-file descriptors. Duplicated descriptors
+open-file description and therefore one serialized enumeration cursor. `GsiGuestFdStat`
+reports descriptor kind explicitly; regular-file `offset` is a byte offset,
+while directory `offset` and `size` remain zero and
+`directory_entries_read` reports the number of validated entries returned by
+the shared cursor. This count is diagnostic progress, not a seek cookie and
+cannot be used to rewind or resume enumeration. A separately opened directory
+has an independent cursor. File read/seek operations reject directory
+descriptors and directory iteration rejects regular-file descriptors. Duplicated descriptors
 share one open-file description and therefore share the sequential file offset;
 `pread` does not mutate that offset. Descriptor-table operations are protected
 by a table mutex, while each open-file description has its own offset mutex.

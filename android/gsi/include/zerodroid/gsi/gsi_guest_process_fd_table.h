@@ -20,7 +20,11 @@ enum class GsiGuestFdFlag : std::uint32_t {
   kCloseOnExec = 1U << 0U,
 };
 
+enum class GsiGuestFdKind { kRegularFile, kDirectory };
+
 struct GsiGuestFdStat final {
+  GsiGuestFdKind kind = GsiGuestFdKind::kRegularFile;
+  std::uint64_t directory_entries_read = 0;
   int descriptor = -1;
   std::uint64_t offset = 0;
   std::uint64_t size = 0;
