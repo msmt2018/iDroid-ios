@@ -106,6 +106,19 @@ void test_rejects_vintf_external_entity_declarations() {
   assert(!result.errors.empty());
 }
 
+
+void test_accepts_framework_vintf_in_system_ext_or_product() {
+  auto source = valid_image();
+  source.files.erase("/system/etc/vintf/manifest.xml");
+  source.files["/system_ext/etc/vintf/compatibility_matrix.xml"] =
+      "<?xml version=\\"1.0\\"?>"
+      "<compatibility-matrix version=\\"1.0\\"></compatibility-matrix>";
+  const zerodroid::gsi::GsiImageAnalyzer analyzer;
+  const auto result = analyzer.analyze(source);
+  assert(result.errors.empty());
+  assert(result.has_framework_vintf_metadata);
+}
+
 void test_build_prop_size_limit_is_enforced() {
   auto source = valid_image();
   zerodroid::gsi::GsiImageAnalyzerOptions options;
@@ -123,6 +136,7 @@ int main() {
   test_rejects_conflicting_duplicate_properties();
   test_requires_arm64_evidence();
   test_rejects_vintf_external_entity_declarations();
+  test_accepts_framework_vintf_in_system_ext_or_product();
   test_build_prop_size_limit_is_enforced();
   return 0;
 }
