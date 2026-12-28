@@ -3,6 +3,8 @@
 #include "zerodroid/gsi/erofs_reader.h"
 #include "zerodroid/gsi/ext4_reader.h"
 #include "zerodroid/gsi/gsi_image_analyzer.h"
+#include "zerodroid/gsi/gsi_import_plan.h"
+#include "zerodroid/gsi/sha256.h"
 
 #include <cstdint>
 #include <cstring>
@@ -11,6 +13,7 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -51,6 +54,7 @@ class FileImage final : public zerodroid::gsi::GuestImageSource {
   }
 
   const std::string& error() const noexcept { return error_; }
+  const std::vector<std::uint8_t>& bytes() const noexcept { return bytes_; }
 
  private:
   std::vector<std::uint8_t> bytes_;
@@ -60,6 +64,39 @@ class FileImage final : public zerodroid::gsi::GuestImageSource {
 int fail(const std::string& message) {
   std::cerr << message << '\n';
   return 1;
+}
+
+
+int validate_import_plan(
+    const FileImage& image, zerodroid::gsi::GuestFilesystemType filesystem,
+    std::string_view format) {
+  using namespace zerodroid::gsi;
+  Sha256 digest;
+  digest.update(std::span<const std::uint8_t>(image.bytes()));
+  GsiImportPlanRequest request;
+  request.partitions.push_back({"system", &image, filesystem});
+  request.distribution = Distribution::kAosp;
+  request.container_format = ContainerFormat::kRawImage;
+  request.system_sha256 = digest.finish();
+
+  const auto built = GsiImportPlanBuilder{}.build(request);
+  if (!built.success || built.plan == nullptr) {
+    std::string details;
+    for (const auto& error : built.errors) {
+      if (!details.empty()) details += "; ";
+      details += error;
+    }
+    return fail(std::string(format) +
+                " real-image import-plan construction failed: " + details);
+  }
+  if (built.plan->descriptor().release.api_level != 34 ||
+      built.plan->partition_digests().size() != 1 ||
+      !built.plan->vintf_compatibility().evaluated ||
+      !built.plan->vintf_compatibility().compatible) {
+    return fail(std::string(format) +
+                " real-image import-plan result did not preserve validated metadata");
+  }
+  return 0;
 }
 
 }  // namespace
@@ -111,6 +148,10 @@ int main(int argc, char** argv) {
       return fail("ext4 multi-block nested file read/contents validation failed: " +
                   multi_block.error);
     }
+    if (validate_import_plan(image, zerodroid::gsi::GuestFilesystemType::kExt4,
+                             format) != 0) {
+      return 1;
+    }
   } else if (format == "erofs") {
     zerodroid::gsi::ErofsReader reader(image);
     const auto opened = reader.open();
@@ -152,6 +193,10 @@ int main(int argc, char** argv) {
       }
       return fail("EROFS multi-block nested file read/contents validation failed: " +
                   multi_block.error);
+    }
+    if (validate_import_plan(image, zerodroid::gsi::GuestFilesystemType::kErofs,
+                             format) != 0) {
+      return 1;
     }
   } else {
     return fail("unsupported filesystem format: " + format);
