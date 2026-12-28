@@ -117,6 +117,8 @@ std::vector<std::uint8_t> sparse(const std::vector<std::uint8_t>& raw) {
 }
 std::shared_ptr<const GsiImportPlan> plan_for(MemoryImage& image, Metadata& metadata,
                                                 const std::string& digest) {
+  metadata.files["/etc/vintf/compatibility_matrix.xml"] =
+      "<compatibility-matrix version=\"2.0\" type=\"framework\"></compatibility-matrix>";
   metadata.files["/build.prop"] =
       "ro.build.version.release=8.1\nro.build.version.sdk=27\n"
       "ro.build.version.codename=REL\n"
