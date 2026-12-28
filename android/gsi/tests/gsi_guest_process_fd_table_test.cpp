@@ -146,7 +146,8 @@ void test_close_on_exec_and_descriptor_reuse() {
   assert(persistent == 4);
   assert(table.close_on_exec() == 1);
   assert(table.size() == 1);
-  assert(!table.get_stat(cloexec, GsiGuestFdStat{}, error));
+  GsiGuestFdStat closed_stat;
+  assert(!table.get_stat(cloexec, closed_stat, error));
   const int reused = table.open_read_only(
       "/system/payload", GsiGuestFdFlag::kNone, error);
   assert(reused == 3);
