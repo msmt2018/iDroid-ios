@@ -106,13 +106,12 @@ void test_rejects_vintf_external_entity_declarations() {
   assert(!result.errors.empty());
 }
 
-
 void test_accepts_framework_vintf_in_system_ext_or_product() {
   auto source = valid_image();
   source.files.erase("/system/etc/vintf/manifest.xml");
   source.files["/system_ext/etc/vintf/compatibility_matrix.xml"] =
-      "<?xml version=\\"1.0\\"?>"
-      "<compatibility-matrix version=\\"1.0\\"></compatibility-matrix>";
+      "<?xml version=\"1.0\"?>"
+      "<compatibility-matrix version=\"1.0\"></compatibility-matrix>";
   const zerodroid::gsi::GsiImageAnalyzer analyzer;
   const auto result = analyzer.analyze(source);
   assert(result.errors.empty());
