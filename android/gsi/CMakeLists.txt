@@ -149,6 +149,16 @@ if(BUILD_TESTING)
     PRIVATE -Wall -Wextra -Wpedantic -Werror
   )
 
+  add_executable(filesystem_image_corruption_test
+    tests/filesystem_image_corruption_test.cpp
+  )
+  target_link_libraries(filesystem_image_corruption_test
+    PRIVATE zerodroid_gsi_contract
+  )
+  target_compile_options(filesystem_image_corruption_test
+    PRIVATE -Wall -Wextra -Wpedantic -Werror
+  )
+
   add_executable(sparse_image_test
     tests/sparse_image_test.cpp
   )
