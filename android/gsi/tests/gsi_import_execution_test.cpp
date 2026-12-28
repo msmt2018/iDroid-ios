@@ -186,7 +186,7 @@ std::shared_ptr<const GsiImportPlan> make_plan(MemoryImage& system,
   request.metadata_sources.system = &metadata;
   request.distribution = Distribution::kAosp;
   request.container_format = ContainerFormat::kZipArchive;
-  request.system_sha256 = std::string(64, 'b');
+  request.system_sha256 = "01297f5b521f6a39dfa036ae084595686cc214091976db4a4831daf3e7273fe8";
   const auto result = GsiImportPlanBuilder{}.build(request);
   assert(result.success);
   return result.plan;
@@ -239,6 +239,22 @@ void test_cancellation_rolls_back_before_commit() {
   assert(storage.rolled_back);
 }
 
+void test_digest_mismatch_rolls_back_transaction() {
+  MemoryImage system;
+  MemoryMetadata metadata;
+  auto plan = make_plan(system, metadata);
+  auto source_bytes = system.bytes;
+  source_bytes[4096] = 0x5a;
+  auto source = std::make_shared<MemoryZipSource>(make_zip(source_bytes));
+  MemoryStorage storage;
+  const auto result =
+      GsiImportExecution{}.execute(plan, source, storage);
+  assert(!result.success);
+  assert(result.final_phase == GsiImportExecutionPhase::kFailed);
+  assert(!storage.committed);
+  assert(storage.rolled_back);
+}
+
 void test_invalid_plan_does_not_start_transaction() {
   MemoryStorage storage;
   const auto result = GsiImportExecution{}.execute(
@@ -267,6 +283,7 @@ void test_container_format_mismatch_does_not_start_transaction() {
 int main() {
   test_success_commits_and_reports_progress();
   test_cancellation_rolls_back_before_commit();
+  test_digest_mismatch_rolls_back_transaction();
   test_invalid_plan_does_not_start_transaction();
   test_container_format_mismatch_does_not_start_transaction();
   return 0;
