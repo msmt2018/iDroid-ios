@@ -15,6 +15,7 @@ add_library(zerodroid_gsi_contract STATIC
   src/gsi_import_plan.cpp
   src/gsi_import_execution.cpp
   src/gsi_sparse_import_execution.cpp
+  src/gsi_partition_import_execution.cpp
   src/sha256.cpp
   src/gsi_image_analyzer.cpp
   src/partitioned_gsi_metadata_source.cpp
@@ -136,6 +137,17 @@ if(BUILD_TESTING)
     PRIVATE -Wall -Wextra -Wpedantic -Werror
   )
   add_test(NAME gsi_sparse_import_execution_test COMMAND gsi_sparse_import_execution_test)
+
+  add_executable(gsi_partition_import_execution_test
+    tests/gsi_partition_import_execution_test.cpp
+  )
+  target_link_libraries(gsi_partition_import_execution_test
+    PRIVATE zerodroid_gsi_contract
+  )
+  target_compile_options(gsi_partition_import_execution_test
+    PRIVATE -Wall -Wextra -Wpedantic -Werror
+  )
+  add_test(NAME gsi_partition_import_execution_test COMMAND gsi_partition_import_execution_test)
 
   add_executable(gsi_partition_set_validator_test
     tests/gsi_partition_set_validator_test.cpp
