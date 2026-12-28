@@ -4,6 +4,7 @@
 
 #include "zerodroid/gsi/gsi_image_descriptor.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
