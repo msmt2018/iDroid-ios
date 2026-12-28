@@ -181,6 +181,8 @@ std::shared_ptr<const GsiImportPlan> make_plan(MemoryImage& system,
       "ro.product.cpu.abilist=arm64-v8a,armeabi-v7a\n"
       "ro.product.cpu.abi=arm64-v8a\n"
       "ro.treble.enabled=false\n";
+  metadata.files["/system/etc/vintf/manifest.xml"] =
+      "<manifest version=\"1.0\"></manifest>";
   GsiImportPlanRequest request;
   request.partitions = {{"system", &system, GuestFilesystemType::kExt4}};
   request.metadata_sources.system = &metadata;
