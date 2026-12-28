@@ -343,6 +343,28 @@ void test_zip_valid_archive_imports_all_partitions() {
   assert(result.success && storage.committed);
 }
 
+void test_zip_crc_failure_rolls_back_whole_partition_set() {
+  MemoryImage system(0x11), vendor(0x22);
+  Metadata metadata;
+  const auto plan = make_plan(system, vendor, metadata,
+                              ContainerFormat::kZipArchive);
+  auto zip_bytes = make_zip_members({
+      {"system.img", &system.bytes},
+      {"vendor.img", &vendor.bytes}});
+  const std::size_t vendor_payload_offset =
+      30U + std::string("system.img").size() + system.bytes.size() +
+      30U + std::string("vendor.img").size();
+  assert(vendor_payload_offset < zip_bytes.size());
+  zip_bytes[vendor_payload_offset] ^= 0x01U;
+  const auto parsed = ZipArchive::open(
+      std::make_shared<MemoryZipSource>(std::move(zip_bytes)));
+  assert(parsed.ok());
+  Storage storage;
+  const auto result = GsiPartitionImportExecution{}.execute_zip(
+      plan, *parsed.archive, nullptr, storage);
+  assert(!result.success && !storage.committed && storage.rolled_back);
+}
+
 void test_sparse_import_expands_and_commits_all_partitions_atomically() {
   MemoryImage system(0x11), vendor(0x22);
   Metadata metadata;
@@ -469,6 +491,7 @@ int main() {
   test_atomic_partition_set_commits_once();
   test_zip_import_commits_all_partitions_atomically();
   test_zip_valid_archive_imports_all_partitions();
+  test_zip_crc_failure_rolls_back_whole_partition_set();
   test_sparse_import_expands_and_commits_all_partitions_atomically();
   test_sparse_crc_failure_rolls_back_whole_partition_set();
   test_any_partition_write_failure_rolls_back_whole_set();
