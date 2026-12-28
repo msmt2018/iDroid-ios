@@ -59,6 +59,9 @@ jobs:
           cat > "$fixture_root/system/etc/vintf/manifest.xml" <<'EOF'
           <manifest version="1.0"></manifest>
           EOF
+          cat > "$fixture_root/system/etc/vintf/compatibility_matrix.xml" <<'EOF'
+          <compatibility-matrix version="2.0" type="framework"></compatibility-matrix>
+          EOF
           mkdir -p "$fixture_root/system/etc/interop/nested"
           python3 - "$fixture_root/system/etc/interop/nested/multi-block.bin" <<'PY'
           import pathlib
