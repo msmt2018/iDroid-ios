@@ -94,7 +94,7 @@ std::shared_ptr<const GsiImportPlan> make_plan(
   request.partition_sha256["vendor"] = sha256(vendor.bytes);
   const auto result = GsiImportPlanBuilder{}.build(request);
   if (!result.success) {
-    for (const auto& error : result.errors) std::cerr << error << '\\n';
+    for (const auto& error : result.errors) std::cerr << error << std::endl;
   }
   assert(result.success);
   assert(result.plan->partition_digests().size() == 2);
