@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string_view>
 #include <optional>
 #include <span>
 #include <string>
@@ -65,6 +66,13 @@ class ZipArchive final {
 
   [[nodiscard]] std::span<const ZipEntry> entries() const noexcept;
   [[nodiscard]] const ZipEntry* find_system_image() const noexcept;
+  [[nodiscard]] const ZipEntry* find_partition_image(
+      std::string_view partition_name) const noexcept;
+
+  [[nodiscard]] bool extract_entry(
+      const ZipEntry& entry, ZipOutputSink& output,
+      const ZipRawDeflateDecoder* deflate_decoder,
+      std::uint64_t maximum_output_bytes, std::string& error) const;
 
   [[nodiscard]] bool extract_system_image(
       ZipOutputSink& output, const ZipRawDeflateDecoder* deflate_decoder,
