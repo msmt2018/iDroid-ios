@@ -77,5 +77,10 @@ jobs:
           build/gsi/filesystem_image_interop_test erofs "$RUNNER_TEMP/system.erofs"
           build/gsi/filesystem_image_interop_test ext4 "$RUNNER_TEMP/system.ext4"
 
+      - name: Test real filesystem metadata corruption rejection
+        run: |
+          build/gsi/filesystem_image_corruption_test erofs "$RUNNER_TEMP/system.erofs"
+          build/gsi/filesystem_image_corruption_test ext4 "$RUNNER_TEMP/system.ext4"
+
       - name: Test
         run: ctest --test-dir build/gsi --output-on-failure
