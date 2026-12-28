@@ -85,6 +85,45 @@ void test_atomic_generation_commit_and_readback() {
   assert(read_source(*vendor_source) == vendor);
 }
 
+void test_snapshot_pins_one_generation_across_replacement() {
+  TemporaryDirectory directory;
+  PosixGsiPartitionSetStorage storage(directory.path());
+  const auto system = bytes(3, 8192);
+  const auto vendor = bytes(7, 4096);
+  std::string error;
+  auto first = storage.begin_partition_set(descriptors(system, vendor), error);
+  assert(first != nullptr);
+  write_partition(*first, "system", system);
+  write_partition(*first, "vendor", vendor);
+  assert(first->commit_set(error));
+
+  auto pinned = storage.open_current_set(error);
+  assert(pinned != nullptr);
+  assert(pinned->partition_names().size() == 2);
+  const std::string pinned_generation(pinned->generation_id());
+
+  const auto replacement_system = bytes(19, 8192);
+  auto second = storage.begin_partition_set(
+      descriptors(replacement_system, vendor), error);
+  assert(second != nullptr);
+  write_partition(*second, "system", replacement_system);
+  write_partition(*second, "vendor", vendor);
+  assert(second->commit_set(error));
+
+  auto old_system = pinned->open_partition("system", error);
+  auto old_vendor = pinned->open_partition("vendor", error);
+  auto current = storage.open_current_set(error);
+  assert(old_system != nullptr && old_vendor != nullptr && current != nullptr);
+  assert(current->generation_id() != pinned_generation);
+  assert(read_source(*old_system) == system);
+  assert(read_source(*old_vendor) == vendor);
+
+  auto new_system = current->open_partition("system", error);
+  assert(new_system != nullptr);
+  assert(read_source(*new_system) == replacement_system);
+  assert(pinned->open_partition("product", error) == nullptr);
+}
+
 void test_incomplete_set_never_replaces_current_generation() {
   TemporaryDirectory directory;
   PosixGsiPartitionSetStorage storage(directory.path());
@@ -162,6 +201,7 @@ void test_rejects_non_regular_current_pointer_without_blocking() {
 
 int main() {
   test_atomic_generation_commit_and_readback();
+  test_snapshot_pins_one_generation_across_replacement();
   test_incomplete_set_never_replaces_current_generation();
   test_rejects_unsafe_partition_names_and_duplicate_descriptors();
   test_cancelled_transaction_is_not_visible();
