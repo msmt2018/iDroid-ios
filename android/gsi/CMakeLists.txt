@@ -23,6 +23,7 @@ add_library(zerodroid_gsi_contract STATIC
   src/gsi_guest_mount_coordinator.cpp
   src/gsi_guest_mount_namespace.cpp
   src/gsi_guest_file_access.cpp
+  src/gsi_guest_vfs.cpp
   src/sha256.cpp
   src/gsi_image_analyzer.cpp
   src/partitioned_gsi_metadata_source.cpp

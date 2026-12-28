@@ -2,7 +2,9 @@
 
 #include "zerodroid/gsi/gsi_guest_file_access.h"
 
+#include <algorithm>
 #include <cerrno>
+#include <dirent.h>
 #include <fcntl.h>
 #include <limits>
 #include <string>
@@ -293,6 +295,114 @@ std::unique_ptr<GsiGuestFileHandle> GsiGuestFileAccess::open_read_only(
     close_fd(current);
     throw;
   }
+}
+
+std::vector<GsiGuestDirectoryEntry> GsiGuestFileAccess::list_directory(
+    std::string_view guest_absolute_path, std::string& error) const {
+  const auto resolved = namespace_.resolve(guest_absolute_path, error);
+  if (!resolved) return {};
+
+  const auto root = roots_.find(resolved->partition_name);
+  if (root == roots_.end() || root->second.fd < 0) {
+    error = "Guest partition root descriptor is unavailable";
+    return {};
+  }
+
+  int current = duplicate_cloexec(root->second.fd);
+  if (current < 0) {
+    error = "Unable to duplicate guest partition root";
+    return {};
+  }
+
+  if (!resolved->relative_path.empty()) {
+    std::vector<std::string_view> components;
+    if (!split_relative_path(resolved->relative_path, components, error)) {
+      close_fd(current);
+      return {};
+    }
+    for (const auto component_view : components) {
+      const std::string component(component_view);
+      const int next = ::openat(
+          current, component.c_str(),
+          O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+      const int open_error = errno;
+      close_fd(current);
+      if (next < 0) {
+        errno = open_error;
+        error = open_error == ELOOP
+                    ? "Guest directory path contains a symbolic link"
+                    : "Unable to open guest directory beneath its partition root";
+        return {};
+      }
+      current = next;
+    }
+  }
+
+  DIR* directory = ::fdopendir(current);
+  if (directory == nullptr) {
+    close_fd(current);
+    error = "Unable to enumerate guest directory";
+    return {};
+  }
+  current = -1;
+
+  constexpr std::size_t kMaximumDirectoryEntries = 65536;
+  std::vector<GsiGuestDirectoryEntry> entries;
+  bool success = true;
+  for (;;) {
+    errno = 0;
+    dirent* item = ::readdir(directory);
+    if (item == nullptr) {
+      if (errno != 0) {
+        error = "Guest directory enumeration failed";
+        success = false;
+      }
+      break;
+    }
+
+    const std::string_view name(item->d_name);
+    if (name == "." || name == "..") continue;
+    if (!valid_component(name) || name.size() > 255) {
+      error = "Guest directory contains an invalid entry name";
+      success = false;
+      break;
+    }
+    if (entries.size() >= kMaximumDirectoryEntries) {
+      error = "Guest directory exceeds the entry count limit";
+      success = false;
+      break;
+    }
+
+    struct stat metadata {};
+    if (::fstatat(::dirfd(directory), item->d_name, &metadata,
+                  AT_SYMLINK_NOFOLLOW) != 0) {
+      error = "Unable to inspect guest directory entry without following links";
+      success = false;
+      break;
+    }
+
+    GsiGuestDirectoryEntryType type = GsiGuestDirectoryEntryType::kOther;
+    if (S_ISREG(metadata.st_mode)) {
+      type = GsiGuestDirectoryEntryType::kRegularFile;
+    } else if (S_ISDIR(metadata.st_mode)) {
+      type = GsiGuestDirectoryEntryType::kDirectory;
+    } else if (S_ISLNK(metadata.st_mode)) {
+      type = GsiGuestDirectoryEntryType::kSymbolicLink;
+    }
+    const auto size = metadata.st_size < 0
+                          ? 0U
+                          : static_cast<std::uint64_t>(metadata.st_size);
+    entries.push_back({std::string(name), type, size});
+  }
+
+  ::closedir(directory);
+  if (!success) return {};
+  std::sort(entries.begin(), entries.end(),
+            [](const auto& left, const auto& right) {
+              return left.name < right.name;
+            });
+  error.clear();
+  return entries;
 }
 
 std::size_t GsiGuestFileAccess::partition_count() const noexcept {

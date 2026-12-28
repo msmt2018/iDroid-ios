@@ -257,6 +257,26 @@ this layer does not itself prove that a supplied descriptor came from the
 intended mount.
 
 
+
+
+## Read-only guest VFS
+
+`GsiGuestVfs` exposes a small read-only guest filesystem surface over the
+descriptor-relative file-access boundary. It supports opening regular files
+and listing directory entries under the logical guest paths. Directory
+traversal uses `openat` with `O_DIRECTORY | O_NOFOLLOW`; enumeration uses
+`fdopendir` and `readdir`, and each entry is classified with
+`fstatat(AT_SYMLINK_NOFOLLOW)`. Symbolic links are reported as link entries
+but are never followed. Results are sorted by name and capped at 65,536
+entries per directory. Invalid names, failed metadata inspection, and
+enumeration errors fail the entire listing.
+
+The VFS is read-only. It does not implement writes, rename/unlink, symlink
+resolution, Unix ownership/mode emulation, Android permissions, SELinux
+policy, mount operations, or persistent file descriptors across guest mount
+teardown. The platform must keep the mounted partition alive while the VFS
+and returned file handles are in use.
+
 ## Mount resource lifetime and deferred cleanup
 
 The mount coordinator retains the image set, each block-device adapter, and each

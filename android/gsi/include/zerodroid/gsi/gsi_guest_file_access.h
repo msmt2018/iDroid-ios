@@ -14,6 +14,19 @@
 
 namespace zerodroid::gsi {
 
+enum class GsiGuestDirectoryEntryType {
+  kRegularFile,
+  kDirectory,
+  kSymbolicLink,
+  kOther,
+};
+
+struct GsiGuestDirectoryEntry final {
+  std::string name;
+  GsiGuestDirectoryEntryType type = GsiGuestDirectoryEntryType::kOther;
+  std::uint64_t size = 0;
+};
+
 struct GsiGuestPartitionRoot final {
   std::string partition_name;
   int directory_fd = -1;
@@ -55,6 +68,9 @@ class GsiGuestFileAccess final {
       std::string& error);
 
   [[nodiscard]] std::unique_ptr<GsiGuestFileHandle> open_read_only(
+      std::string_view guest_absolute_path, std::string& error) const;
+
+  [[nodiscard]] std::vector<GsiGuestDirectoryEntry> list_directory(
       std::string_view guest_absolute_path, std::string& error) const;
 
   [[nodiscard]] std::size_t partition_count() const noexcept;

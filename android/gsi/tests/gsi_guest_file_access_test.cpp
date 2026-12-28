@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "zerodroid/gsi/gsi_guest_file_access.h"
+#include "zerodroid/gsi/gsi_guest_vfs.h"
 
 #include <cassert>
 #include <cerrno>
@@ -111,6 +112,37 @@ void test_rejects_directories_and_invalid_paths() {
   assert(!access->open_read_only("/odm/etc/config", error));
 }
 
+void test_lists_directory_entries_without_following_symlinks() {
+  TemporaryDirectory system;
+  TemporaryDirectory vendor;
+  TemporaryDirectory outside;
+  assert(::mkdir((system.path() + "/bin").c_str(), 0700) == 0);
+  write_file(system.path() + "/bin/linker64", "guest-linker");
+  write_file(outside.path() + "/secret", "host-secret");
+  assert(::symlink(outside.path().c_str(),
+                   (system.path() + "/escape").c_str()) == 0);
+
+  auto access = make_access(system, vendor);
+  GsiGuestVfs vfs(std::move(access));
+  std::string error;
+  const auto root_entries = vfs.list_directory("/system", error);
+  assert(error.empty());
+  assert(root_entries.size() == 2);
+  assert(root_entries[0].name == "bin");
+  assert(root_entries[0].type == GsiGuestDirectoryEntryType::kDirectory);
+  assert(root_entries[1].name == "escape");
+  assert(root_entries[1].type == GsiGuestDirectoryEntryType::kSymbolicLink);
+
+  const auto bin_entries = vfs.list_directory("/system/bin", error);
+  assert(error.empty());
+  assert(bin_entries.size() == 1);
+  assert(bin_entries[0].name == "linker64");
+  assert(bin_entries[0].type == GsiGuestDirectoryEntryType::kRegularFile);
+  assert(bin_entries[0].size == 12);
+  assert(vfs.list_directory("/system/escape", error).empty());
+  assert(!error.empty());
+}
+
 void test_handles_are_independent_of_access_object_lifetime() {
   TemporaryDirectory system;
   TemporaryDirectory vendor;
@@ -141,6 +173,7 @@ int main() {
   test_reads_regular_file_relative_to_partition_root();
   test_rejects_symlink_escape_and_symlink_inside_root();
   test_rejects_directories_and_invalid_paths();
+  test_lists_directory_entries_without_following_symlinks();
   test_handles_are_independent_of_access_object_lifetime();
   return 0;
 }
