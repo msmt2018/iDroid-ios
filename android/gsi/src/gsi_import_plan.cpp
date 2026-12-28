@@ -2,8 +2,13 @@
 
 #include "zerodroid/gsi/gsi_import_plan.h"
 
+#include "zerodroid/gsi/erofs_reader.h"
+#include "zerodroid/gsi/ext4_reader.h"
+
 #include <algorithm>
 #include <cctype>
+#include <memory>
+#include <string_view>
 #include <utility>
 
 namespace zerodroid::gsi {
@@ -31,6 +36,96 @@ FilesystemFormat to_descriptor_format(GuestFilesystemType type) {
 void append_errors(std::vector<std::string>& target,
                    const std::vector<std::string>& source) {
   target.insert(target.end(), source.begin(), source.end());
+}
+
+const GsiPartitionImage* find_partition_input(
+    const GsiImportPlanRequest& request,
+    const GsiValidatedPartition& partition) {
+  const auto found = std::find_if(
+      request.partitions.begin(), request.partitions.end(),
+      [&partition](const GsiPartitionImage& input) {
+        std::string_view name(input.partition_name);
+        if (name.size() > 2 &&
+            (name.substr(name.size() - 2) == "_a" ||
+             name.substr(name.size() - 2) == "_b")) {
+          name.remove_suffix(2);
+        }
+        return name == partition.canonical_name;
+      });
+  return found == request.partitions.end() ? nullptr : &*found;
+}
+
+struct BoundPartitionMetadata {
+  std::vector<std::unique_ptr<Ext4Reader>> ext4_readers;
+  std::vector<std::unique_ptr<ErofsReader>> erofs_readers;
+  std::vector<std::unique_ptr<GsiMetadataSource>> metadata_adapters;
+  GsiPartitionMetadataSources sources;
+};
+
+bool bind_partition_metadata(const GsiImportPlanRequest& request,
+                              const GsiPartitionSetReport& report,
+                              BoundPartitionMetadata& binding,
+                              std::vector<std::string>& errors) {
+  for (const auto& partition : report.partitions) {
+    const auto* input = find_partition_input(request, partition);
+    if (input == nullptr || input->source == nullptr) {
+      errors.push_back(partition.canonical_name +
+                       ": validated partition input could not be rebound");
+      return false;
+    }
+
+    GsiMetadataSource* metadata = nullptr;
+    if (partition.filesystem.type == GuestFilesystemType::kExt4) {
+      auto reader = std::make_unique<Ext4Reader>(*input->source);
+      const auto opened = reader->open();
+      if (!opened.valid) {
+        errors.push_back(partition.canonical_name +
+                         ": ext4 metadata reader rejected the image: " +
+                         opened.error);
+        return false;
+      }
+      auto adapter = std::make_unique<Ext4MetadataSource>(*reader);
+      metadata = adapter.get();
+      binding.ext4_readers.push_back(std::move(reader));
+      binding.metadata_adapters.push_back(std::move(adapter));
+    } else if (partition.filesystem.type == GuestFilesystemType::kErofs) {
+      auto reader = std::make_unique<ErofsReader>(*input->source);
+      const auto opened = reader->open();
+      if (!opened.valid) {
+        errors.push_back(partition.canonical_name +
+                         ": EROFS metadata reader rejected the image: " +
+                         opened.error);
+        return false;
+      }
+      auto adapter = std::make_unique<ErofsMetadataSource>(*reader);
+      metadata = adapter.get();
+      binding.erofs_readers.push_back(std::move(reader));
+      binding.metadata_adapters.push_back(std::move(adapter));
+    } else {
+      errors.push_back(partition.canonical_name +
+                       ": unsupported filesystem for metadata binding");
+      return false;
+    }
+
+    switch (partition.role) {
+      case GsiPartitionRole::kSystem:
+        binding.sources.system = metadata;
+        break;
+      case GsiPartitionRole::kSystemExt:
+        binding.sources.system_ext = metadata;
+        break;
+      case GsiPartitionRole::kProduct:
+        binding.sources.product = metadata;
+        break;
+      case GsiPartitionRole::kVendor:
+        binding.sources.vendor = metadata;
+        break;
+      case GsiPartitionRole::kOdm:
+        binding.sources.odm = metadata;
+        break;
+    }
+  }
+  return true;
 }
 
 }  // namespace
@@ -81,7 +176,15 @@ GsiImportPlanBuildResult GsiImportPlanBuilder::build(
   }
   if (!result.errors.empty()) return result;
 
-  PartitionedGsiMetadataSource metadata_source(request.metadata_sources);
+  // Metadata is read from the exact image sources that passed partition
+  // validation. The legacy request.metadata_sources field is intentionally
+  // ignored so callers cannot analyze unrelated or attacker-supplied files.
+  BoundPartitionMetadata metadata_binding;
+  if (!bind_partition_metadata(request, plan->partition_report_,
+                               metadata_binding, result.errors)) {
+    return result;
+  }
+  PartitionedGsiMetadataSource metadata_source(metadata_binding.sources);
   GsiImageAnalyzer analyzer(limits_.analyzer);
   plan->image_analysis_ = analyzer.analyze(metadata_source);
   append_errors(result.errors, plan->image_analysis_.errors);
