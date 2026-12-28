@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "zerodroid/gsi/gsi_partition_import_storage.h"
+#include "zerodroid/gsi/sha256.h"
 
 #include <algorithm>
 #include <array>
@@ -43,13 +44,17 @@ std::vector<std::uint8_t> bytes(std::uint8_t seed, std::size_t size) {
   return result;
 }
 
+std::string sha256(const std::vector<std::uint8_t>& content) {
+  Sha256 digest;
+  digest.update(content);
+  return digest.finish();
+}
+
 std::vector<GsiPartitionSetTransactionDescriptor> descriptors(
     const std::vector<std::uint8_t>& system,
     const std::vector<std::uint8_t>& vendor) {
-  return {{"system", system.size(), FilesystemFormat::kExt4,
-           std::string(64, 'a')},
-          {"vendor", vendor.size(), FilesystemFormat::kExt4,
-           std::string(64, 'b')}};
+  return {{"system", system.size(), FilesystemFormat::kExt4, sha256(system)},
+          {"vendor", vendor.size(), FilesystemFormat::kExt4, sha256(vendor)}};
 }
 
 void write_partition(GsiPartitionSetWriteTransaction& transaction,
@@ -100,6 +105,9 @@ void test_snapshot_pins_one_generation_across_replacement() {
   auto pinned = storage.open_current_set(error);
   assert(pinned != nullptr);
   assert(pinned->partition_names().size() == 2);
+  assert(pinned->partition_descriptors().size() == 2);
+  assert(pinned->partition_descriptors()[0].partition_name == "system");
+  assert(pinned->partition_descriptors()[0].sha256 == sha256(system));
   const std::string pinned_generation(pinned->generation_id());
 
   const auto replacement_system = bytes(19, 8192);
@@ -207,5 +215,7 @@ int main() {
   test_cancelled_transaction_is_not_visible();
   test_rejects_malformed_current_pointer();
   test_rejects_non_regular_current_pointer_without_blocking();
+  test_rejects_committed_partition_tampering();
+  test_rejects_missing_manifest();
   return 0;
 }
