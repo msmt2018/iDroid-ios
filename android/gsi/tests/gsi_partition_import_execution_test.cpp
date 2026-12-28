@@ -11,6 +11,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <map>
 #include <iostream>
 #include <memory>
@@ -26,6 +27,28 @@ namespace {
 using namespace zerodroid::gsi;
 
 using MemoryImage = zerodroid::gsi::test_support::MemoryExt4Image;
+
+class MemoryGuestSource final : public GuestImageSource {
+ public:
+  explicit MemoryGuestSource(std::vector<std::uint8_t> bytes)
+      : bytes_(std::move(bytes)) {}
+  std::uint64_t size() const noexcept override { return bytes_.size(); }
+  bool read_at(std::uint64_t offset, void* destination, std::size_t length,
+               std::string& error) const override {
+    if (offset > bytes_.size() ||
+        length > bytes_.size() - static_cast<std::size_t>(offset)) {
+      error = "memory guest source read out of bounds";
+      return false;
+    }
+    if (length != 0) {
+      std::memcpy(destination, bytes_.data() + static_cast<std::size_t>(offset),
+                  length);
+    }
+    return true;
+  }
+ private:
+  std::vector<std::uint8_t> bytes_;
+};
 
 class MemoryZipSource final : public ZipRandomAccessSource {
  public:
@@ -67,6 +90,29 @@ std::uint32_t zip_crc32(std::span<const std::uint8_t> bytes) {
     }
   }
   return crc ^ 0xffffffffU;
+}
+
+std::vector<std::uint8_t> make_sparse_image(
+    const std::vector<std::uint8_t>& raw) {
+  assert(!raw.empty() && raw.size() % 4096U == 0);
+  const auto blocks = static_cast<std::uint32_t>(raw.size() / 4096U);
+  const auto checksum = zip_crc32(raw);
+  std::vector<std::uint8_t> output;
+  zip_put32(output, 0xed26ff3aU);
+  zip_put16(output, 1);
+  zip_put16(output, 0);
+  zip_put16(output, 28);
+  zip_put16(output, 12);
+  zip_put32(output, 4096);
+  zip_put32(output, blocks);
+  zip_put32(output, 1);
+  zip_put32(output, checksum);
+  zip_put16(output, 0xcac1);
+  zip_put16(output, 0);
+  zip_put32(output, blocks);
+  zip_put32(output, static_cast<std::uint32_t>(12U + raw.size()));
+  output.insert(output.end(), raw.begin(), raw.end());
+  return output;
 }
 
 std::vector<std::uint8_t> make_zip_members(
@@ -297,6 +343,38 @@ void test_zip_valid_archive_imports_all_partitions() {
   assert(result.success && storage.committed);
 }
 
+void test_sparse_import_expands_and_commits_all_partitions_atomically() {
+  MemoryImage system(0x11), vendor(0x22);
+  Metadata metadata;
+  const auto plan = make_plan(system, vendor, metadata,
+                              ContainerFormat::kAndroidSparseImage);
+  MemoryGuestSource sparse_system(make_sparse_image(system.bytes));
+  MemoryGuestSource sparse_vendor(make_sparse_image(vendor.bytes));
+  Storage storage;
+  const auto result = GsiPartitionImportExecution{}.execute_sparse(
+      plan, {{"system", &sparse_system}, {"vendor", &sparse_vendor}}, storage);
+  assert(result.success && result.imported_partitions == 2);
+  assert(result.imported_bytes == system.size() + vendor.size());
+  assert(storage.begin_count == 1 && storage.committed && !storage.rolled_back);
+  assert(storage.published["system"] == system.bytes);
+  assert(storage.published["vendor"] == vendor.bytes);
+}
+
+void test_sparse_crc_failure_rolls_back_whole_partition_set() {
+  MemoryImage system(0x11), vendor(0x22);
+  Metadata metadata;
+  const auto plan = make_plan(system, vendor, metadata,
+                              ContainerFormat::kAndroidSparseImage);
+  auto sparse_vendor_bytes = make_sparse_image(vendor.bytes);
+  sparse_vendor_bytes.back() ^= 0x01U;
+  MemoryGuestSource sparse_system(make_sparse_image(system.bytes));
+  MemoryGuestSource sparse_vendor(std::move(sparse_vendor_bytes));
+  Storage storage;
+  const auto result = GsiPartitionImportExecution{}.execute_sparse(
+      plan, {{"system", &sparse_system}, {"vendor", &sparse_vendor}}, storage);
+  assert(!result.success && !storage.committed && storage.rolled_back);
+}
+
 void test_any_partition_write_failure_rolls_back_whole_set() {
   MemoryImage system(0x11), vendor(0x22);
   Metadata metadata;
@@ -391,6 +469,8 @@ int main() {
   test_atomic_partition_set_commits_once();
   test_zip_import_commits_all_partitions_atomically();
   test_zip_valid_archive_imports_all_partitions();
+  test_sparse_import_expands_and_commits_all_partitions_atomically();
+  test_sparse_crc_failure_rolls_back_whole_partition_set();
   test_any_partition_write_failure_rolls_back_whole_set();
   test_digest_mismatch_rolls_back_whole_set();
   test_cancellation_rolls_back_whole_set();
