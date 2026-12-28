@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <iostream>
 #include <memory>
 #include <optional>
 #include <span>
@@ -92,6 +93,9 @@ std::shared_ptr<const GsiImportPlan> make_plan(
   request.system_sha256 = sha256(system.bytes);
   request.partition_sha256["vendor"] = sha256(vendor.bytes);
   const auto result = GsiImportPlanBuilder{}.build(request);
+  if (!result.success) {
+    for (const auto& error : result.errors) std::cerr << error << '\\n';
+  }
   assert(result.success);
   assert(result.plan->partition_digests().size() == 2);
   return result.plan;
