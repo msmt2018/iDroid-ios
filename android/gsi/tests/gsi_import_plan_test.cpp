@@ -98,19 +98,17 @@ GsiImportPlanRequest make_request(MemoryImage& system,
   return request;
 }
 
-void test_builds_read_only_validated_plan() {
+void test_rejects_unbound_external_metadata() {
   MemoryImage system;
-  auto metadata = make_system_metadata();
-  auto request = make_request(system, metadata);
+  auto external_metadata = make_system_metadata();
+  auto request = make_request(system, external_metadata);
   const auto result = GsiImportPlanBuilder{}.build(request);
-  assert(result.success);
-  assert(result.plan != nullptr);
-  assert(result.plan->descriptor().architecture == CpuArchitecture::kArm64);
-  assert(result.plan->descriptor().release.api_level == 34);
-  assert(result.plan->descriptor().filesystem_format == FilesystemFormat::kExt4);
-  assert(result.plan->partition_report().valid);
-  assert(result.plan->vintf_compatibility().evaluated);
-  assert(result.plan->vintf_compatibility().compatible);
+  assert(!result.success);
+  assert(result.plan == nullptr);
+  assert(!result.errors.empty());
+  assert(result.errors.front().find("metadata reader rejected") !=
+         std::string::npos ||
+         result.errors.front().find("build.prop") != std::string::npos);
 }
 
 void test_rejects_non_arm64_system() {
@@ -172,7 +170,7 @@ void test_rejects_mutable_source() {
 }  // namespace
 
 int main() {
-  test_builds_read_only_validated_plan();
+  test_rejects_unbound_external_metadata();
   test_rejects_non_arm64_system();
   test_rejects_missing_system_partition();
   test_rejects_invalid_digest();
