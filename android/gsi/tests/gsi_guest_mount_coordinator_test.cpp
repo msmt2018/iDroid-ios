@@ -222,7 +222,7 @@ void test_backend_exception_removes_unmounted_placeholder_before_rollback() {
   std::string error;
   assert(!coordinator->mount(error));
   assert(error.find("injected mount exception") != std::string::npos);
-  assert((backend.mounted == std::vector<std::string>{"system", "vendor"}));
+  assert(backend.mounted.empty());
   assert(coordinator->mounted_partitions().empty());
   assert(coordinator->state() == GsiGuestMountState::kIdle);
 }
