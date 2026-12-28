@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -66,56 +67,76 @@ std::uint32_t crc32(const std::string& value) {
   return crc ^ 0xffffffffU;
 }
 
-std::vector<std::uint8_t> make_zip(const std::string& name,
-                                   const std::string& payload) {
+std::vector<std::uint8_t> make_zip_members(
+    const std::vector<std::pair<std::string, std::string>>& members) {
   std::vector<std::uint8_t> bytes;
-  const std::uint32_t crc = crc32(payload);
-  const std::uint32_t local_offset = 0;
-  put32(bytes, 0x04034b50U);
-  put16(bytes, 20);
-  put16(bytes, 0);
-  put16(bytes, 0);
-  put16(bytes, 0);
-  put16(bytes, 0);
-  put32(bytes, crc);
-  put32(bytes, static_cast<std::uint32_t>(payload.size()));
-  put32(bytes, static_cast<std::uint32_t>(payload.size()));
-  put16(bytes, static_cast<std::uint16_t>(name.size()));
-  put16(bytes, 0);
-  bytes.insert(bytes.end(), name.begin(), name.end());
-  bytes.insert(bytes.end(), payload.begin(), payload.end());
+  struct CentralRecord {
+    std::string name;
+    std::uint32_t crc;
+    std::uint32_t size;
+    std::uint32_t local_offset;
+  };
+  std::vector<CentralRecord> central_records;
+  for (const auto& [name, payload] : members) {
+    const std::uint32_t crc = crc32(payload);
+    const std::uint32_t local_offset =
+        static_cast<std::uint32_t>(bytes.size());
+    put32(bytes, 0x04034b50U);
+    put16(bytes, 20);
+    put16(bytes, 0);
+    put16(bytes, 0);
+    put16(bytes, 0);
+    put16(bytes, 0);
+    put32(bytes, crc);
+    put32(bytes, static_cast<std::uint32_t>(payload.size()));
+    put32(bytes, static_cast<std::uint32_t>(payload.size()));
+    put16(bytes, static_cast<std::uint16_t>(name.size()));
+    put16(bytes, 0);
+    bytes.insert(bytes.end(), name.begin(), name.end());
+    bytes.insert(bytes.end(), payload.begin(), payload.end());
+    central_records.push_back({name, crc,
+                               static_cast<std::uint32_t>(payload.size()),
+                               local_offset});
+  }
 
   const std::uint32_t central_offset = static_cast<std::uint32_t>(bytes.size());
-  put32(bytes, 0x02014b50U);
-  put16(bytes, 0x0314);
-  put16(bytes, 20);
-  put16(bytes, 0);
-  put16(bytes, 0);
-  put16(bytes, 0);
-  put16(bytes, 0);
-  put32(bytes, crc);
-  put32(bytes, static_cast<std::uint32_t>(payload.size()));
-  put32(bytes, static_cast<std::uint32_t>(payload.size()));
-  put16(bytes, static_cast<std::uint16_t>(name.size()));
-  put16(bytes, 0);
-  put16(bytes, 0);
-  put16(bytes, 0);
-  put16(bytes, 0);
-  put32(bytes, 0100644U << 16U);
-  put32(bytes, local_offset);
-  bytes.insert(bytes.end(), name.begin(), name.end());
+  for (const auto& record : central_records) {
+    put32(bytes, 0x02014b50U);
+    put16(bytes, 0x0314);
+    put16(bytes, 20);
+    put16(bytes, 0);
+    put16(bytes, 0);
+    put16(bytes, 0);
+    put16(bytes, 0);
+    put32(bytes, record.crc);
+    put32(bytes, record.size);
+    put32(bytes, record.size);
+    put16(bytes, static_cast<std::uint16_t>(record.name.size()));
+    put16(bytes, 0);
+    put16(bytes, 0);
+    put16(bytes, 0);
+    put16(bytes, 0);
+    put32(bytes, 0100644U << 16U);
+    put32(bytes, record.local_offset);
+    bytes.insert(bytes.end(), record.name.begin(), record.name.end());
+  }
 
   const std::uint32_t central_size =
       static_cast<std::uint32_t>(bytes.size()) - central_offset;
   put32(bytes, 0x06054b50U);
   put16(bytes, 0);
   put16(bytes, 0);
-  put16(bytes, 1);
-  put16(bytes, 1);
+  put16(bytes, static_cast<std::uint16_t>(central_records.size()));
+  put16(bytes, static_cast<std::uint16_t>(central_records.size()));
   put32(bytes, central_size);
   put32(bytes, central_offset);
   put16(bytes, 0);
   return bytes;
+}
+
+std::vector<std::uint8_t> make_zip(const std::string& name,
+                                   const std::string& payload) {
+  return make_zip_members({{name, payload}});
 }
 
 void test_stored_system_image_extracts_and_checks_crc() {
@@ -129,6 +150,26 @@ void test_stored_system_image_extracts_and_checks_crc() {
   std::string error;
   assert(parsed.archive->extract_system_image(sink, nullptr, 1024, error));
   assert(std::string(sink.data.begin(), sink.data.end()) == payload);
+}
+
+void test_multiple_partition_images_can_be_found_and_extracted() {
+  const std::string system_payload = "system-image-bytes";
+  const std::string vendor_payload = "vendor-image-bytes";
+  auto source = std::make_shared<MemorySource>(make_zip_members({
+      {"system.img", system_payload},
+      {"vendor.img", vendor_payload},
+      {"product.img", "product-image-bytes"}}));
+  const auto parsed = zerodroid::gsi::ZipArchive::open(source);
+  assert(parsed.ok());
+  const auto* vendor = parsed.archive->find_partition_image("vendor");
+  assert(vendor != nullptr);
+  assert(parsed.archive->find_partition_image("product") != nullptr);
+  assert(parsed.archive->find_partition_image("odm") == nullptr);
+
+  VectorSink sink;
+  std::string error;
+  assert(parsed.archive->extract_entry(*vendor, sink, nullptr, 1024, error));
+  assert(std::string(sink.data.begin(), sink.data.end()) == vendor_payload);
 }
 
 void test_path_traversal_is_rejected() {
@@ -181,6 +222,7 @@ void test_extraction_limit_is_enforced() {
 
 int main() {
   test_stored_system_image_extracts_and_checks_crc();
+  test_multiple_partition_images_can_be_found_and_extracted();
   test_path_traversal_is_rejected();
   test_missing_system_image_is_rejected();
   test_extraction_limit_is_enforced();
