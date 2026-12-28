@@ -39,6 +39,10 @@ GsiGuestProcessFdTable::OpenFileDescription::OpenFileDescription(
     std::shared_ptr<GsiGuestFileHandle> file_handle) noexcept
     : file(std::move(file_handle)) {}
 
+GsiGuestProcessFdTable::OpenFileDescription::OpenFileDescription(
+    std::shared_ptr<GsiGuestDirectoryHandle> directory_handle) noexcept
+    : directory(std::move(directory_handle)) {}
+
 GsiGuestProcessFdTable::GsiGuestProcessFdTable(
     std::shared_ptr<GsiGuestVfs> vfs, int minimum_descriptor)
     : vfs_(std::move(vfs)), minimum_descriptor_(minimum_descriptor) {
@@ -99,6 +103,39 @@ int GsiGuestProcessFdTable::open_read_only(
   return descriptor;
 }
 
+int GsiGuestProcessFdTable::open_directory(
+    std::string_view guest_path, GsiGuestFdFlag flags, std::string& error) {
+  auto directory = vfs_->open_directory(guest_path, error);
+  if (!directory) return -1;
+  std::shared_ptr<GsiGuestDirectoryHandle> shared_directory(std::move(directory));
+  auto description =
+      std::make_shared<OpenFileDescription>(std::move(shared_directory));
+  std::lock_guard lock(mutex_);
+  const int descriptor = allocate_descriptor_locked();
+  if (descriptor < 0) {
+    error = "Guest process exhausted its descriptor number space";
+    return -1;
+  }
+  descriptors_.emplace(
+      descriptor, DescriptorEntry{std::move(description),
+                                   has_close_on_exec(flags)});
+  error.clear();
+  return descriptor;
+}
+
+bool GsiGuestProcessFdTable::read_directory(
+    int descriptor, std::optional<GsiGuestDirectoryEntry>& entry,
+    std::string& error) {
+  std::shared_ptr<OpenFileDescription> description;
+  if (!lookup(descriptor, description, error)) return false;
+  std::lock_guard lock(description->mutex);
+  if (!description->directory) {
+    error = "Guest descriptor does not refer to a directory";
+    return false;
+  }
+  return description->directory->read_next(entry, error);
+}
+
 std::size_t GsiGuestProcessFdTable::read(
     int descriptor, void* destination, std::size_t length,
     std::string& error) {
@@ -110,6 +147,10 @@ std::size_t GsiGuestProcessFdTable::read(
   }
 
   std::lock_guard lock(description->mutex);
+  if (!description->file) {
+    error = "Guest descriptor does not refer to a regular file";
+    return 0;
+  }
   if (description->offset >= description->file->size() || length == 0) {
     error.clear();
     return 0;
@@ -130,6 +171,10 @@ std::size_t GsiGuestProcessFdTable::pread(
     std::uint64_t offset, std::string& error) {
   std::shared_ptr<OpenFileDescription> description;
   if (!lookup(descriptor, description, error)) return 0;
+  if (!description->file) {
+    error = "Guest positional read requires a regular file descriptor";
+    return 0;
+  }
   if (length != 0 && destination == nullptr) {
     error = "Guest positional read destination is null";
     return 0;
@@ -152,6 +197,10 @@ bool GsiGuestProcessFdTable::seek(
   if (!lookup(descriptor, description, error)) return false;
 
   std::lock_guard lock(description->mutex);
+  if (!description->file) {
+    error = "Seeking a guest directory descriptor is not supported";
+    return false;
+  }
   std::uint64_t base = 0;
   switch (whence) {
     case 0:  // SEEK_SET
@@ -275,7 +324,7 @@ bool GsiGuestProcessFdTable::get_stat(
   std::lock_guard lock(description->mutex);
   output.descriptor = descriptor;
   output.offset = description->offset;
-  output.size = description->file->size();
+  output.size = description->file ? description->file->size() : 0;
   error.clear();
   return true;
 }

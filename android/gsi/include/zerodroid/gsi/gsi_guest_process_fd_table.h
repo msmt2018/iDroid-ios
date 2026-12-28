@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -35,6 +36,12 @@ class GsiGuestProcessFdTable final {
   GsiGuestProcessFdTable(const GsiGuestProcessFdTable&) = delete;
   GsiGuestProcessFdTable& operator=(const GsiGuestProcessFdTable&) = delete;
 
+  [[nodiscard]] int open_directory(std::string_view guest_path,
+                                    GsiGuestFdFlag flags,
+                                    std::string& error);
+  [[nodiscard]] bool read_directory(
+      int descriptor, std::optional<GsiGuestDirectoryEntry>& entry,
+      std::string& error);
   [[nodiscard]] int open_read_only(std::string_view guest_path,
                                    GsiGuestFdFlag flags,
                                    std::string& error);
@@ -60,8 +67,11 @@ class GsiGuestProcessFdTable final {
   struct OpenFileDescription final {
     explicit OpenFileDescription(
         std::shared_ptr<GsiGuestFileHandle> file_handle) noexcept;
+    explicit OpenFileDescription(
+        std::shared_ptr<GsiGuestDirectoryHandle> directory_handle) noexcept;
 
     std::shared_ptr<GsiGuestFileHandle> file;
+    std::shared_ptr<GsiGuestDirectoryHandle> directory;
     mutable std::mutex mutex;
     std::uint64_t offset = 0;
   };

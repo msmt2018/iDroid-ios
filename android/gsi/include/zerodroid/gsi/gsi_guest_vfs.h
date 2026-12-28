@@ -31,6 +31,8 @@ class GsiGuestVfs final {
   GsiGuestVfs(GsiGuestVfs&&) = delete;
   GsiGuestVfs& operator=(GsiGuestVfs&&) = delete;
 
+  [[nodiscard]] std::unique_ptr<GsiGuestDirectoryHandle> open_directory(
+      std::string_view guest_absolute_path, std::string& error) const;
   [[nodiscard]] std::unique_ptr<GsiGuestFileHandle> open_file_read_only(
       std::string_view guest_absolute_path, std::string& error) const;
   [[nodiscard]] std::vector<GsiGuestDirectoryEntry> list_directory(

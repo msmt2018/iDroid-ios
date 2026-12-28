@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -76,6 +77,22 @@ class GsiGuestFileHandle final {
   std::uint64_t size_ = 0;
 };
 
+class GsiGuestDirectoryHandle final {
+ public:
+  explicit GsiGuestDirectoryHandle(void* directory) noexcept;
+  ~GsiGuestDirectoryHandle();
+  GsiGuestDirectoryHandle(const GsiGuestDirectoryHandle&) = delete;
+  GsiGuestDirectoryHandle& operator=(const GsiGuestDirectoryHandle&) = delete;
+  [[nodiscard]] bool read_next(std::optional<GsiGuestDirectoryEntry>& entry,
+                               std::string& error);
+  [[nodiscard]] bool valid() const noexcept;
+
+ private:
+  void* directory_ = nullptr;
+  std::size_t entries_read_ = 0;
+  mutable std::mutex mutex_;
+};
+
 class GsiGuestFileAccess final {
  public:
   GsiGuestFileAccess() = default;
@@ -92,6 +109,9 @@ class GsiGuestFileAccess final {
       std::string& error);
 
   [[nodiscard]] std::unique_ptr<GsiGuestFileHandle> open_read_only(
+      std::string_view guest_absolute_path, std::string& error) const;
+
+  [[nodiscard]] std::unique_ptr<GsiGuestDirectoryHandle> open_directory(
       std::string_view guest_absolute_path, std::string& error) const;
 
   [[nodiscard]] std::vector<GsiGuestDirectoryEntry> list_directory(

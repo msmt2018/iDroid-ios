@@ -299,8 +299,14 @@ capability, ACL, SELinux, inode-generation, or mount-namespace semantics.
 
 `GsiGuestProcessFdTable` provides a process-scoped descriptor namespace over
 the read-only VFS. It allocates descriptors from a configurable minimum,
-supports read-only open, sequential read, positional read, seek, close,
-duplicate, duplicate-to, close-on-exec, and close-all. Duplicated descriptors
+supports read-only file and directory open, sequential file read, positional
+file read, directory-entry iteration, seek for regular files, close,
+duplicate, duplicate-to, close-on-exec, and close-all. Directory handles own
+`DIR*` streams through RAII, validate each entry with `fstatat(AT_SYMLINK_NOFOLLOW)`,
+and enforce the same 65,536-entry limit. Directory `dup` descriptors share one
+open-file description and therefore one serialized enumeration cursor; file
+read/seek operations reject directory descriptors and directory iteration
+rejects regular-file descriptors. Duplicated descriptors
 share one open-file description and therefore share the sequential file offset;
 `pread` does not mutate that offset. Descriptor-table operations are protected
 by a table mutex, while each open-file description has its own offset mutex.

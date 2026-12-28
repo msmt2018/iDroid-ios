@@ -33,6 +33,10 @@ GsiGuestVfs::GsiGuestVfs(std::unique_ptr<GsiGuestFileAccess> file_access,
       inode_cache_(inode_cache_capacity) {
   if (!file_access_) throw std::invalid_argument("Guest VFS requires a file-access boundary");
 }
+std::unique_ptr<GsiGuestDirectoryHandle> GsiGuestVfs::open_directory(
+    std::string_view path, std::string& error) const {
+  return file_access_->open_directory(path, error);
+}
 std::unique_ptr<GsiGuestFileHandle> GsiGuestVfs::open_file_read_only(
     std::string_view path, std::string& error) const {
   return file_access_->open_read_only(path, error);

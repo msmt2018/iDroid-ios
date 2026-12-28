@@ -155,6 +155,58 @@ void test_close_on_exec_and_descriptor_reuse() {
   assert(!table.close(persistent, error));
 }
 
+void test_directory_open_read_and_dup_share_cursor() {
+  TemporaryDirectory system;
+  TemporaryDirectory vendor;
+  assert(::mkdir((system.path() + "/bin").c_str(), 0700) == 0);
+  write_file(system.path() + "/bin/alpha", "a");
+  write_file(system.path() + "/bin/beta", "b");
+  GsiGuestProcessFdTable table(make_vfs(system, vendor));
+  std::string error;
+  const int directory = table.open_directory("/system/bin",
+      GsiGuestFdFlag::kNone, error);
+  assert(directory == 3);
+  const int duplicate = table.duplicate(directory, GsiGuestFdFlag::kCloseOnExec,
+                                        error);
+  assert(duplicate == 4);
+  std::optional<GsiGuestDirectoryEntry> entry;
+  assert(table.read_directory(directory, entry, error));
+  assert(entry.has_value());
+  const std::string first_name = entry->name;
+  assert(table.read_directory(duplicate, entry, error));
+  assert(entry.has_value());
+  assert(entry->name != first_name);
+  assert(table.read_directory(directory, entry, error));
+  assert(!entry.has_value());
+  GsiGuestFdStat stat;
+  assert(table.get_stat(directory, stat, error));
+  assert(stat.offset == 0);
+  assert(stat.size == 0);
+  assert(table.close_on_exec() == 1);
+  assert(table.size() == 1);
+}
+
+void test_directory_fd_rejects_file_io_and_file_fd_rejects_readdir() {
+  TemporaryDirectory system;
+  TemporaryDirectory vendor;
+  assert(::mkdir((system.path() + "/dir").c_str(), 0700) == 0);
+  write_file(system.path() + "/file", "x");
+  GsiGuestProcessFdTable table(make_vfs(system, vendor));
+  std::string error;
+  const int directory = table.open_directory("/system/dir",
+      GsiGuestFdFlag::kNone, error);
+  const int file = table.open_read_only("/system/file",
+      GsiGuestFdFlag::kNone, error);
+  char byte = 0;
+  assert(table.read(directory, &byte, 1, error) == 0);
+  assert(!error.empty());
+  std::optional<GsiGuestDirectoryEntry> entry;
+  assert(!table.read_directory(file, entry, error));
+  assert(!error.empty());
+  std::uint64_t offset = 0;
+  assert(!table.seek(directory, 0, 0, offset, error));
+}
+
 void test_pread_does_not_change_shared_offset_and_close_all() {
   TemporaryDirectory system;
   TemporaryDirectory vendor;
@@ -184,5 +236,7 @@ int main() {
   test_dup2_replaces_target_and_self_dup_is_noop();
   test_close_on_exec_and_descriptor_reuse();
   test_pread_does_not_change_shared_offset_and_close_all();
+  test_directory_open_read_and_dup_share_cursor();
+  test_directory_fd_rejects_file_io_and_file_fd_rejects_readdir();
   return 0;
 }
