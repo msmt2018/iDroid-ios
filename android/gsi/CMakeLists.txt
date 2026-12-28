@@ -26,6 +26,7 @@ add_library(zerodroid_gsi_contract STATIC
   src/gsi_guest_vfs.cpp
   src/gsi_guest_process_fd_table.cpp
   src/gsi_guest_inode_cache.cpp
+  src/gsi_guest_dentry_cache.cpp
   src/sha256.cpp
   src/gsi_image_analyzer.cpp
   src/partitioned_gsi_metadata_source.cpp
@@ -139,6 +140,11 @@ if(BUILD_TESTING)
   target_link_libraries(gsi_guest_inode_cache_test PRIVATE zerodroid_gsi_contract)
   target_compile_options(gsi_guest_inode_cache_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
   add_test(NAME gsi_guest_inode_cache_test COMMAND gsi_guest_inode_cache_test)
+
+  add_executable(gsi_guest_dentry_cache_test tests/gsi_guest_dentry_cache_test.cpp)
+  target_link_libraries(gsi_guest_dentry_cache_test PRIVATE zerodroid_gsi_contract)
+  target_compile_options(gsi_guest_dentry_cache_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME gsi_guest_dentry_cache_test COMMAND gsi_guest_dentry_cache_test)
 
   add_executable(gsi_guest_system_image_set_test tests/gsi_guest_system_image_set_test.cpp)
   target_link_libraries(gsi_guest_system_image_set_test PRIVATE zerodroid_gsi_contract)

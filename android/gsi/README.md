@@ -351,3 +351,24 @@ The backend itself must outlive the coordinator and must retain orphaned sets
 for as long as any underlying mount remains active. This contract prevents
 coordinator destruction from invalidating block-device references; it does
 not provide persistence across process termination or device reboot.
+
+
+## Guest dentry metadata cache
+
+`GsiGuestDentryCache` is a bounded, thread-safe LRU for advisory directory-entry
+metadata. A key includes a non-zero mount-instance token, the parent directory's
+native device/inode identity, and exactly one validated path component. The
+mount token prevents an entry from a previous mount lifetime from aliasing an
+inode/name pair reused by a later mount. Positive entries carry
+`GsiGuestNodeMetadata`; negative entries explicitly represent a lookup that
+found no child. Cache misses are distinct from negative hits.
+
+Callers can invalidate one name, all names under one parent identity, or the
+entire cache. The cache does not open files, resolve paths, follow symlinks,
+authorize access, or establish mount provenance. A cache hit must never replace
+the descriptor-relative `openat` traversal and `O_NOFOLLOW` checks performed
+by `GsiGuestFileAccess`. The current guest filesystem view is read-only, but
+mount replacement and any future namespace mutation must invalidate affected
+entries. Cache instances should be owned by one mounted guest filesystem
+lifetime and cleared before that lifetime ends. The cache capacity must be
+greater than zero.
