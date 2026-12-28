@@ -101,9 +101,10 @@ class Transaction final : public GsiPartitionSetWriteTransaction {
  public:
   explicit Transaction(bool& committed, bool& rolled_back,
                        std::map<std::string, std::vector<std::uint8_t>>& published,
-                       bool fail_write = false)
+                       bool fail_write = false, bool fail_commit = false)
       : committed_(committed), rolled_back_(rolled_back),
-        published_(published), fail_write_(fail_write) {}
+        published_(published), fail_write_(fail_write),
+        fail_commit_(fail_commit) {}
   bool write_partition(std::string_view name,
                        std::span<const std::uint8_t> bytes,
                        std::string& error) override {
@@ -112,7 +113,12 @@ class Transaction final : public GsiPartitionSetWriteTransaction {
     output.insert(output.end(), bytes.begin(), bytes.end());
     return true;
   }
-  bool commit_set(std::string&) override { published_ = staged; committed_ = true; return true; }
+  bool commit_set(std::string& error) override {
+    if (fail_commit_) { error = "injected set commit failure"; return false; }
+    published_ = staged;
+    committed_ = true;
+    return true;
+  }
   void rollback_set() noexcept override { rolled_back_ = true; staged.clear(); }
   std::map<std::string, std::vector<std::uint8_t>> staged;
  private:
@@ -120,6 +126,7 @@ class Transaction final : public GsiPartitionSetWriteTransaction {
   bool& rolled_back_;
   std::map<std::string, std::vector<std::uint8_t>>& published_;
   bool fail_write_;
+  bool fail_commit_;
 };
 
 class Storage final : public GsiPartitionSetImportStorage {
@@ -130,12 +137,14 @@ class Storage final : public GsiPartitionSetImportStorage {
     ++begin_count;
     received = descriptors;
     auto transaction = std::make_unique<Transaction>(committed, rolled_back,
-                                                       published, fail_vendor_write);
+                                                       published, fail_vendor_write,
+                                                       fail_commit);
     return transaction;
   }
   bool committed = false;
   bool rolled_back = false;
   bool fail_vendor_write = false;
+  bool fail_commit = false;
   int begin_count = 0;
   std::vector<GsiPartitionSetTransactionDescriptor> received;
   std::map<std::string, std::vector<std::uint8_t>> published;
@@ -181,6 +190,18 @@ void test_digest_mismatch_rolls_back_whole_set() {
   const auto result = GsiPartitionImportExecution{}.execute(
       plan, inputs(system, vendor), storage);
   assert(!result.success && !storage.committed && storage.rolled_back);
+}
+
+void test_atomic_commit_failure_rolls_back_whole_set() {
+  MemoryImage system(0x11), vendor(0x22);
+  Metadata metadata;
+  const auto plan = make_plan(system, vendor, metadata);
+  Storage storage;
+  storage.fail_commit = true;
+  const auto result = GsiPartitionImportExecution{}.execute(
+      plan, inputs(system, vendor), storage);
+  assert(!result.success && !storage.committed && storage.rolled_back);
+  assert(storage.published.empty());
 }
 
 void test_cancellation_rolls_back_whole_set() {
@@ -233,6 +254,7 @@ int main() {
   test_any_partition_write_failure_rolls_back_whole_set();
   test_digest_mismatch_rolls_back_whole_set();
   test_cancellation_rolls_back_whole_set();
+  test_atomic_commit_failure_rolls_back_whole_set();
   test_callback_exception_rolls_back_whole_set();
   test_rejects_missing_partition_before_transaction();
   return 0;
