@@ -28,8 +28,8 @@ class GsiGuestVfs final {
                        std::size_t inode_cache_capacity = 4096);
   GsiGuestVfs(const GsiGuestVfs&) = delete;
   GsiGuestVfs& operator=(const GsiGuestVfs&) = delete;
-  GsiGuestVfs(GsiGuestVfs&&) noexcept = default;
-  GsiGuestVfs& operator=(GsiGuestVfs&&) noexcept = default;
+  GsiGuestVfs(GsiGuestVfs&&) = delete;
+  GsiGuestVfs& operator=(GsiGuestVfs&&) = delete;
 
   [[nodiscard]] std::unique_ptr<GsiGuestFileHandle> open_file_read_only(
       std::string_view guest_absolute_path, std::string& error) const;

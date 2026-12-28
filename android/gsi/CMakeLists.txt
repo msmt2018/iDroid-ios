@@ -131,6 +131,11 @@ if(BUILD_TESTING)
   target_compile_options(gsi_guest_file_access_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
   add_test(NAME gsi_guest_file_access_test COMMAND gsi_guest_file_access_test)
 
+  add_executable(gsi_guest_vfs_test tests/gsi_guest_vfs_test.cpp)
+  target_link_libraries(gsi_guest_vfs_test PRIVATE zerodroid_gsi_contract)
+  target_compile_options(gsi_guest_vfs_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME gsi_guest_vfs_test COMMAND gsi_guest_vfs_test)
+
   add_executable(gsi_guest_process_fd_table_test tests/gsi_guest_process_fd_table_test.cpp)
   target_link_libraries(gsi_guest_process_fd_table_test PRIVATE zerodroid_gsi_contract)
   target_compile_options(gsi_guest_process_fd_table_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
