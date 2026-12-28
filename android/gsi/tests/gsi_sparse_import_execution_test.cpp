@@ -111,7 +111,7 @@ std::vector<std::uint8_t> sparse(const std::vector<std::uint8_t>& raw) {
   std::vector<std::uint8_t> b;
   put32(b, 0xed26ff3aU); put16(b, 1); put16(b, 0); put16(b, 28); put16(b, 12);
   put32(b, 4096); put32(b, 4); put32(b, 1); put32(b, crc);
-  put16(b, 0xcac1); put16(b, 0); put32(b, 4); put32(b, 28 + static_cast<std::uint32_t>(raw.size()));
+  put16(b, 0xcac1); put16(b, 0); put32(b, 4); put32(b, 12 + static_cast<std::uint32_t>(raw.size()));
   b.insert(b.end(), raw.begin(), raw.end());
   return b;
 }
