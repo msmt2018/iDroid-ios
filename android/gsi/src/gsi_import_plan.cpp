@@ -3,6 +3,7 @@
 #include "zerodroid/gsi/gsi_import_plan.h"
 
 #include <algorithm>
+#include <cctype>
 #include <utility>
 
 namespace zerodroid::gsi {
@@ -54,6 +55,31 @@ GsiImportPlanBuildResult GsiImportPlanBuilder::build(
     result.errors.emplace_back("Validated partition set does not contain system");
     return result;
   }
+
+
+  for (const auto& partition : plan->partition_report_.partitions) {
+    std::string digest;
+    if (partition.role == GsiPartitionRole::kSystem) {
+      digest = request.system_sha256;
+    } else {
+      const auto found = request.partition_sha256.find(partition.canonical_name);
+      if (found != request.partition_sha256.end()) digest = found->second;
+    }
+    if (digest.size() != 64 ||
+        !std::all_of(digest.begin(), digest.end(), [](unsigned char value) {
+          return std::isxdigit(value) != 0;
+        })) {
+      result.errors.push_back(partition.canonical_name +
+                              ": a valid SHA-256 digest is required");
+      continue;
+    }
+    plan->partition_digests_.push_back({
+        partition.canonical_name,
+        partition.filesystem.filesystem_bytes,
+        to_descriptor_format(partition.filesystem.type),
+        std::move(digest)});
+  }
+  if (!result.errors.empty()) return result;
 
   PartitionedGsiMetadataSource metadata_source(request.metadata_sources);
   GsiImageAnalyzer analyzer(limits_.analyzer);
