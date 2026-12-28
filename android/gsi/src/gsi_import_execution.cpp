@@ -7,6 +7,7 @@
 #include <array>
 #include <cctype>
 #include <cstdint>
+#include <exception>
 #include <string_view>
 #include <utility>
 
@@ -114,7 +115,7 @@ GsiImportExecutionResult GsiImportExecution::execute(
     const std::shared_ptr<const GsiImportPlan>& plan,
     std::shared_ptr<const ZipRandomAccessSource> source,
     GsiImportStorage& storage,
-    const GsiImportExecutionOptions& options) const {
+    const GsiImportExecutionOptions& options) const try {
   if (!plan) {
     return failure("A validated GSI import plan is required",
                    GsiImportExecutionPhase::kFailed);
@@ -205,12 +206,19 @@ GsiImportExecutionResult GsiImportExecution::execute(
                                  : std::move(error),
                    GsiImportExecutionPhase::kFailed, false, sink.completed());
   }
-  sink.publish(GsiImportExecutionPhase::kCompleted);
+  try {
+    sink.publish(GsiImportExecutionPhase::kCompleted);
+  } catch (...) {
+    // Completion is already committed; observer failures cannot undo it.
+  }
   return {.success = true,
           .cancelled = false,
           .final_phase = GsiImportExecutionPhase::kCompleted,
           .imported_bytes = sink.completed(),
-          .error = {}};
+          .error = {}}; } catch (const std::exception& exception) {
+  return failure(exception.what(), GsiSparseImportPhase::kFailed);
+} catch (...) {
+  return failure("Unknown exception from GSI import callback or execution", GsiSparseImportPhase::kFailed);
 }
 
-}  // namespace zerodroid::gsi
+
