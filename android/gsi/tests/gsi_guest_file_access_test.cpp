@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <string>
 #include <string_view>
+#include <filesystem>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
@@ -27,8 +28,8 @@ class TemporaryDirectory final {
   }
   ~TemporaryDirectory() {
     if (fd_ >= 0) ::close(fd_);
-    const std::string command = "rm -rf '" + path_ + "'";
-    static_cast<void>(std::system(command.c_str()));
+    std::error_code ignored;
+    std::filesystem::remove_all(path_, ignored);
   }
   int fd() const noexcept { return fd_; }
   const std::string& path() const noexcept { return path_; }
@@ -130,8 +131,8 @@ void test_handles_are_independent_of_access_object_lifetime() {
     assert(file != nullptr);
   }
   char content[23]{};
-  assert(file->read_at(0, content, 22, error));
-  assert(std::string_view(content, 22) == "ro.build.version.sdk=35");
+  assert(file->read_at(0, content, sizeof(content), error));
+  assert(std::string_view(content, sizeof(content)) == "ro.build.version.sdk=35");
 }
 
 }  // namespace

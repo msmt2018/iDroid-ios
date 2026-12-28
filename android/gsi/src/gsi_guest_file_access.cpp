@@ -19,8 +19,7 @@ void close_fd(int& fd) noexcept {
   if (fd >= 0) {
     const int value = fd;
     fd = -1;
-    while (::close(value) < 0 && errno == EINTR) {
-    }
+    static_cast<void>(::close(value));
   }
 }
 
@@ -287,8 +286,13 @@ std::unique_ptr<GsiGuestFileHandle> GsiGuestFileAccess::open_read_only(
   }
 
   error.clear();
-  return std::make_unique<GsiGuestFileHandle>(
-      current, static_cast<std::uint64_t>(metadata.st_size));
+  try {
+    return std::make_unique<GsiGuestFileHandle>(
+        current, static_cast<std::uint64_t>(metadata.st_size));
+  } catch (...) {
+    close_fd(current);
+    throw;
+  }
 }
 
 std::size_t GsiGuestFileAccess::partition_count() const noexcept {
