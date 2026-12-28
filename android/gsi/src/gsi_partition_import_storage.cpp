@@ -85,7 +85,8 @@ bool write_all(int fd, const std::uint8_t* bytes, std::size_t length,
 }
 
 bool ensure_directory(int parent_fd, const char* name, std::string& error) {
-  if (::mkdirat(parent_fd, name, 0700) != 0 && errno != EEXIST) {
+  const bool created = ::mkdirat(parent_fd, name, 0700) == 0;
+  if (!created && errno != EEXIST) {
     error = system_error("mkdirat");
     return false;
   }
@@ -93,6 +94,10 @@ bool ensure_directory(int parent_fd, const char* name, std::string& error) {
                               O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
   if (!directory) {
     error = system_error("openat directory");
+    return false;
+  }
+  if (created && ::fsync(parent_fd) != 0) {
+    error = system_error("fsync parent directory after mkdirat");
     return false;
   }
   return true;
@@ -350,9 +355,28 @@ PosixGsiPartitionSetStorage::begin_partition_set(
     return nullptr;
   }
 
-  const std::string generation = make_generation_name();
-  if (::mkdirat(staging.get(), generation.c_str(), 0700) != 0) {
-    error = system_error("create staging generation");
+  std::string generation;
+  bool generation_created = false;
+  constexpr std::size_t kMaximumGenerationNameAttempts = 64;
+  for (std::size_t attempt = 0;
+       attempt < kMaximumGenerationNameAttempts; ++attempt) {
+    generation = make_generation_name();
+    if (::mkdirat(staging.get(), generation.c_str(), 0700) == 0) {
+      generation_created = true;
+      break;
+    }
+    if (errno != EEXIST) {
+      error = system_error("create staging generation");
+      return nullptr;
+    }
+  }
+  if (!generation_created) {
+    error = "Could not allocate a unique staging generation name";
+    return nullptr;
+  }
+  if (::fsync(staging.get()) != 0) {
+    error = system_error("fsync staging directory after generation creation");
+    (void)::unlinkat(staging.get(), generation.c_str(), AT_REMOVEDIR);
     return nullptr;
   }
   UniqueFd generation_fd(::openat(
@@ -401,9 +425,16 @@ PosixGsiPartitionSetStorage::open_current_partition(
     return nullptr;
   }
   UniqueFd pointer(::openat(root.get(), "CURRENT",
-                            O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
+                            O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
   if (!pointer) {
     error = system_error("open current generation pointer");
+    return nullptr;
+  }
+  struct stat pointer_status {};
+  if (::fstat(pointer.get(), &pointer_status) != 0 ||
+      !S_ISREG(pointer_status.st_mode) || pointer_status.st_size < 0 ||
+      pointer_status.st_size > 127) {
+    error = "Current generation pointer is not a bounded regular file";
     return nullptr;
   }
   std::array<std::uint8_t, 128> contents{};
