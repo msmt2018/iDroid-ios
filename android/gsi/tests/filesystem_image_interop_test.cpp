@@ -127,7 +127,7 @@ int main(int argc, char** argv) {
     zerodroid::gsi::Ext4MetadataSource metadata(reader);
     std::string error;
     const auto build_prop =
-        metadata.read_text_file("/system/build.prop",
+        metadata.read_text_file("/build.prop",
                                 kMaximumBuildPropertyBytes, error);
     if (!build_prop.has_value()) {
       return fail("ext4 build.prop read failed: " + error);
@@ -135,14 +135,18 @@ int main(int argc, char** argv) {
     if (build_prop->find("ro.build.version.sdk=34") == std::string::npos) {
       return fail("ext4 build.prop does not contain expected SDK 34");
     }
+    zerodroid::gsi::GsiPartitionMetadataSources partition_sources;
+    partition_sources.system = &metadata;
+    const zerodroid::gsi::PartitionedGsiMetadataSource routed_metadata(
+        partition_sources);
     const zerodroid::gsi::GsiImageAnalyzer analyzer;
-    const auto analysis = analyzer.analyze(metadata);
+    const auto analysis = analyzer.analyze(routed_metadata);
     if (!analysis.errors.empty() || analysis.release.api_level != 34 ||
         !analysis.gsi_compatibility_indicated) {
       return fail("ext4 GSI metadata analysis failed");
     }
     const auto multi_block = reader.read_file(
-        "/system/etc/interop/nested/multi-block.bin", kMultiBlockFileSize);
+        "/etc/interop/nested/multi-block.bin", kMultiBlockFileSize);
     if (!multi_block.success ||
         !validate_multi_block_file(multi_block.bytes)) {
       return fail("ext4 multi-block nested file read/contents validation failed: " +
@@ -159,21 +163,25 @@ int main(int argc, char** argv) {
     zerodroid::gsi::ErofsMetadataSource metadata(reader);
     std::string error;
     const auto build_prop = metadata.read_text_file(
-        "/system/build.prop", kMaximumBuildPropertyBytes, error);
+        "/build.prop", kMaximumBuildPropertyBytes, error);
     if (!build_prop.has_value()) {
       return fail("EROFS build.prop read failed: " + error);
     }
     if (build_prop->find("ro.build.version.sdk=34") == std::string::npos) {
       return fail("EROFS build.prop does not contain expected SDK 34");
     }
+    zerodroid::gsi::GsiPartitionMetadataSources partition_sources;
+    partition_sources.system = &metadata;
+    const zerodroid::gsi::PartitionedGsiMetadataSource routed_metadata(
+        partition_sources);
     const zerodroid::gsi::GsiImageAnalyzer analyzer;
-    const auto analysis = analyzer.analyze(metadata);
+    const auto analysis = analyzer.analyze(routed_metadata);
     if (!analysis.errors.empty() || analysis.release.api_level != 34 ||
         !analysis.gsi_compatibility_indicated) {
       return fail("EROFS GSI metadata analysis failed");
     }
     const auto multi_block = reader.read_file(
-        "/system/etc/interop/nested/multi-block.bin", kMultiBlockFileSize);
+        "/etc/interop/nested/multi-block.bin", kMultiBlockFileSize);
     if (!multi_block.success ||
         !validate_multi_block_file(multi_block.bytes)) {
       std::uint64_t directory_nid = reader.info().root_nid;
