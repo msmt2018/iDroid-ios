@@ -119,25 +119,29 @@ class MemoryExt4Image final : public GuestImageSource {
     put32(offset + 0x3C, physical_block);
   }
 
+  struct DirectoryItem {
+    std::uint32_t inode;
+    std::uint8_t type;
+    std::string name;
+  };
+
   void write_directory(std::uint32_t physical_block,
-                       const std::vector<std::pair<std::uint32_t,
-                                                   std::pair<std::uint8_t,
-                                                             std::string>>>& items) {
+                       const std::vector<DirectoryItem>& items) {
     const std::size_t base =
         static_cast<std::size_t>(physical_block) * kBlockSize;
     std::size_t cursor = 0;
     for (std::size_t index = 0; index < items.size(); ++index) {
       const auto& item = items[index];
       const std::size_t minimum =
-          (8U + item.second.second.size() + 3U) & ~std::size_t{3U};
+          (8U + item.name.size() + 3U) & ~std::size_t{3U};
       const std::size_t record_length =
           index + 1U == items.size() ? kBlockSize - cursor : minimum;
-      put32(base + cursor, item.first);
+      put32(base + cursor, item.inode);
       put16(base + cursor + 4, static_cast<std::uint16_t>(record_length));
       bytes[base + cursor + 6] =
-          static_cast<std::uint8_t>(item.second.second.size());
-      bytes[base + cursor + 7] = item.second.first;
-      write_string(base + cursor + 8, item.second.second);
+          static_cast<std::uint8_t>(item.name.size());
+      bytes[base + cursor + 7] = item.type;
+      write_string(base + cursor + 8, item.name);
       cursor += record_length;
     }
   }
