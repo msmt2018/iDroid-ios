@@ -96,9 +96,17 @@ bool GsiGuestMountCoordinator::mount(std::string& error) {
       const auto mount_point = mount_point_for(name);
       resources_->mounted_.push_back(
           {std::string(name), mount_point, std::move(block_device), nullptr});
-      auto& pending_resource = resources_->mounted_.back();
-      auto handle = backend_.mount_read_only(
-          name, mount_point, *pending_resource.block_device, error);
+      std::unique_ptr<GsiGuestMountHandle> handle;
+      try {
+        handle = backend_.mount_read_only(
+            name, mount_point, *resources_->mounted_.back().block_device, error);
+      } catch (...) {
+        // The backend contract guarantees that a failed/throwing mount did
+        // not create a live mount. Remove the placeholder before rollback,
+        // which only operates on resources with valid mount handles.
+        resources_->mounted_.pop_back();
+        throw;
+      }
       if (!handle) {
         resources_->mounted_.pop_back();
         if (error.empty()) {
@@ -110,7 +118,7 @@ bool GsiGuestMountCoordinator::mount(std::string& error) {
         }
         return false;
       }
-      pending_resource.handle = std::move(handle);
+      resources_->mounted_.back().handle = std::move(handle);
     }
   } catch (const std::exception& exception) {
     error = std::string("Guest partition mount threw: ") + exception.what();

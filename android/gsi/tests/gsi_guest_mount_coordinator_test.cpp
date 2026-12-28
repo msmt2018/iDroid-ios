@@ -117,6 +117,9 @@ class TestBackend final : public GsiGuestMountBackend {
       std::string_view name, std::string_view mount_point,
       const GsiGuestBlockDevice& device, std::string& error) override {
     assert(device.block_count() > 0);
+    if (throw_mount == name) {
+      throw std::runtime_error("injected mount exception");
+    }
     if (fail_mount == name) {
       error = "injected mount failure";
       return nullptr;
@@ -168,6 +171,7 @@ class TestBackend final : public GsiGuestMountBackend {
   }
 
   std::string fail_mount;
+  std::string throw_mount;
   int fail_unmount_call = -1;
   int unmount_calls = 0;
   std::vector<std::string> mounted;
@@ -208,6 +212,18 @@ void test_mount_failure_rolls_back_prior_partitions() {
   assert(!coordinator->mount(error));
   assert(error.find("injected mount failure") != std::string::npos);
   assert(backend.mounted.empty());
+  assert(coordinator->state() == GsiGuestMountState::kIdle);
+}
+
+void test_backend_exception_removes_unmounted_placeholder_before_rollback() {
+  TestBackend backend;
+  backend.throw_mount = "product";
+  auto coordinator = make_coordinator(backend);
+  std::string error;
+  assert(!coordinator->mount(error));
+  assert(error.find("injected mount exception") != std::string::npos);
+  assert((backend.mounted == std::vector<std::string>{"system", "vendor"}));
+  assert(coordinator->mounted_partitions().empty());
   assert(coordinator->state() == GsiGuestMountState::kIdle);
 }
 
@@ -263,6 +279,7 @@ void test_unmount_failure_keeps_resources_and_can_retry() {
 int main() {
   test_mounts_in_dependency_order_and_unmounts_in_reverse();
   test_mount_failure_rolls_back_prior_partitions();
+  test_backend_exception_removes_unmounted_placeholder_before_rollback();
   test_failed_rollback_retains_handle_for_retry();
   test_unmount_failure_keeps_resources_and_can_retry();
   test_destructor_transfers_failed_mount_resources_to_backend();
