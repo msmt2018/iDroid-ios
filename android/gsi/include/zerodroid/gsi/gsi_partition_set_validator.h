@@ -54,7 +54,7 @@ class GsiPartitionSetValidator final {
  public:
   explicit GsiPartitionSetValidator(
       GsiPartitionSetPolicy policy = {},
-      GuestFilesystemImageProbe probe = {})
+      GuestFilesystemImageProbe probe = GuestFilesystemImageProbe(GuestFilesystemProbeLimits{}))
       : policy_(std::move(policy)), probe_(std::move(probe)) {}
 
   [[nodiscard]] GsiPartitionSetReport validate(
