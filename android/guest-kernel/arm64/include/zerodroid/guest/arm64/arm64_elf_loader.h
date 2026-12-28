@@ -29,6 +29,7 @@ struct Arm64ElfLoadPlan final {
   Arm64ElfImageType image_type = Arm64ElfImageType::kExecutable;
   std::uint64_t entry_point = 0;
   std::uint64_t program_header_address = 0;
+  bool has_program_header_address = false;
   std::uint16_t program_header_entry_size = 0;
   std::uint16_t program_header_count = 0;
   std::optional<std::string> interpreter;

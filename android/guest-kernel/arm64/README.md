@@ -1,14 +1,19 @@
 # ARM64 Guest ELF loading
 
-This target implements the first bounded parsing stage for native ARM64 Guest
-ELF images. It accepts little-endian ELF64 AArch64 ET_EXEC and ET_DYN images
-and produces an immutable load plan containing PT_LOAD ranges, entry point,
-and an optional PT_INTERP path.
+This target implements the bounded parsing stage for native ARM64 Guest ELF
+images. It accepts little-endian ELF64 AArch64 ET_EXEC and ET_DYN images and
+produces a load plan containing PT_LOAD ranges, entry point, an optional
+PT_INTERP path, and the runtime address of the program-header table when that
+address is explicitly described by PT_PHDR or can be derived from a PT_LOAD
+file-to-memory mapping. The address-availability flag distinguishes a valid
+address of zero from an unavailable mapping.
 
 The parser validates ELF identity and machine type, program-header table
 bounds, segment file/memory sizes, alignment congruence, arithmetic overflow,
 virtual-range overlap, executable entry-point coverage, writable-executable
 segments, interpreter string termination, and caller-configured memory limits.
+Program-header table derivation is performed only when the complete table is
+contained in a file-backed PT_LOAD range.
 
 Build and run the focused tests:
 

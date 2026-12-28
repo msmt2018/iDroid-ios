@@ -6,7 +6,6 @@
 #include <elf.h>
 #include <cstring>
 #include <limits>
-#include <string_view>
 
 namespace zerodroid::guest::arm64 {
 namespace {
@@ -98,6 +97,7 @@ std::optional<Arm64ElfLoadPlan> Arm64ElfLoader::parse(
   std::uint64_t maximum_address = 0;
   bool entry_is_executable = false;
   bool saw_interpreter = false;
+  bool saw_program_header = false;
 
   for (std::uint16_t index = 0; index < header.e_phnum; ++index) {
     const std::uint64_t offset =
@@ -107,7 +107,16 @@ std::optional<Arm64ElfLoadPlan> Arm64ElfLoader::parse(
                 sizeof(program));
 
     if (program.p_type == PT_PHDR) {
+      std::uint64_t phdr_end = 0;
+      if (saw_program_header || program.p_filesz < program_header_bytes ||
+          program.p_memsz < program_header_bytes ||
+          !add_fits(program.p_vaddr, program_header_bytes, phdr_end)) {
+        error = "Guest ELF PT_PHDR segment is duplicated or invalid";
+        return std::nullopt;
+      }
       plan.program_header_address = program.p_vaddr;
+      plan.has_program_header_address = true;
+      saw_program_header = true;
       continue;
     }
     if (program.p_type == PT_INTERP) {
@@ -149,16 +158,19 @@ std::optional<Arm64ElfLoadPlan> Arm64ElfLoader::parse(
       error = "Guest ELF load segment alignment is invalid";
       return std::nullopt;
     }
+
     std::uint64_t segment_end = 0;
     if (!add_fits(program.p_vaddr, program.p_memsz, segment_end)) {
       error = "Guest ELF virtual address range overflows";
       return std::nullopt;
     }
     if (program.p_memsz == 0) continue;
-    if (program.p_memsz > limits.maximum_total_memory - total_memory) {
+    if (total_memory > limits.maximum_total_memory ||
+        program.p_memsz > limits.maximum_total_memory - total_memory) {
       error = "Guest ELF total memory requirement exceeds configured limit";
       return std::nullopt;
     }
+
     total_memory += program.p_memsz;
     minimum_address = std::min(minimum_address, program.p_vaddr);
     maximum_address = std::max(maximum_address, segment_end);
@@ -198,6 +210,24 @@ std::optional<Arm64ElfLoadPlan> Arm64ElfLoader::parse(
         current.virtual_address < previous_end) {
       error = "Guest ELF load segments overlap in virtual memory";
       return std::nullopt;
+    }
+  }
+
+  if (!plan.has_program_header_address) {
+    for (const auto& segment : plan.load_segments) {
+      if (header.e_phoff < segment.file_offset) continue;
+      const std::uint64_t relative_offset = header.e_phoff - segment.file_offset;
+      if (!range_fits(relative_offset, program_header_bytes, segment.file_size)) {
+        continue;
+      }
+      std::uint64_t address = 0;
+      if (!add_fits(segment.virtual_address, relative_offset, address)) {
+        error = "Guest ELF program-header virtual address overflows";
+        return std::nullopt;
+      }
+      plan.program_header_address = address;
+      plan.has_program_header_address = true;
+      break;
     }
   }
 
