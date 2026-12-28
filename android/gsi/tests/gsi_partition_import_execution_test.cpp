@@ -24,7 +24,8 @@ using namespace zerodroid::gsi;
 
 class MemoryImage final : public GuestImageSource {
  public:
-  explicit MemoryImage(std::uint8_t fill) : bytes(16384, fill) {
+  explicit MemoryImage(std::uint8_t fill) : bytes(16384, 0) {
+    std::fill(bytes.begin() + 4096, bytes.end(), fill);
     put32(1028, 4);
     put32(1048, 2);
     put16(1080, 0xEF53);
@@ -98,8 +99,11 @@ std::shared_ptr<const GsiImportPlan> make_plan(
 
 class Transaction final : public GsiPartitionSetWriteTransaction {
  public:
-  explicit Transaction(bool& committed, bool& rolled_back, bool fail_write = false)
-      : committed_(committed), rolled_back_(rolled_back), fail_write_(fail_write) {}
+  explicit Transaction(bool& committed, bool& rolled_back,
+                       std::map<std::string, std::vector<std::uint8_t>>& published,
+                       bool fail_write = false)
+      : committed_(committed), rolled_back_(rolled_back),
+        published_(published), fail_write_(fail_write) {}
   bool write_partition(std::string_view name,
                        std::span<const std::uint8_t> bytes,
                        std::string& error) override {
@@ -108,12 +112,13 @@ class Transaction final : public GsiPartitionSetWriteTransaction {
     output.insert(output.end(), bytes.begin(), bytes.end());
     return true;
   }
-  bool commit_set(std::string&) override { committed_ = true; return true; }
+  bool commit_set(std::string&) override { published_ = staged; committed_ = true; return true; }
   void rollback_set() noexcept override { rolled_back_ = true; staged.clear(); }
   std::map<std::string, std::vector<std::uint8_t>> staged;
  private:
   bool& committed_;
   bool& rolled_back_;
+  std::map<std::string, std::vector<std::uint8_t>>& published_;
   bool fail_write_;
 };
 
@@ -125,8 +130,7 @@ class Storage final : public GsiPartitionSetImportStorage {
     ++begin_count;
     received = descriptors;
     auto transaction = std::make_unique<Transaction>(committed, rolled_back,
-                                                       fail_vendor_write);
-    last_transaction = transaction.get();
+                                                       published, fail_vendor_write);
     return transaction;
   }
   bool committed = false;
@@ -134,7 +138,7 @@ class Storage final : public GsiPartitionSetImportStorage {
   bool fail_vendor_write = false;
   int begin_count = 0;
   std::vector<GsiPartitionSetTransactionDescriptor> received;
-  Transaction* last_transaction = nullptr;
+  std::map<std::string, std::vector<std::uint8_t>> published;
 };
 
 std::vector<GsiPartitionImportInput> inputs(MemoryImage& system,
@@ -153,8 +157,8 @@ void test_atomic_partition_set_commits_once() {
   assert(result.imported_bytes == system.size() + vendor.size());
   assert(storage.begin_count == 1 && storage.committed && !storage.rolled_back);
   assert(storage.received.size() == 2);
-  assert(storage.last_transaction->staged["system"] == system.bytes);
-  assert(storage.last_transaction->staged["vendor"] == vendor.bytes);
+  assert(storage.published["system"] == system.bytes);
+  assert(storage.published["vendor"] == vendor.bytes);
 }
 
 void test_any_partition_write_failure_rolls_back_whole_set() {
