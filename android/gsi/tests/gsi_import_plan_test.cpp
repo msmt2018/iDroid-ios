@@ -138,6 +138,18 @@ void test_rejects_missing_system_partition() {
   assert(!result.errors.empty());
 }
 
+void test_requires_digest_for_each_partition() {
+  MemoryImage system;
+  MemoryImage vendor;
+  auto metadata = make_system_metadata();
+  auto request = make_request(system, metadata);
+  request.partitions.push_back({"vendor", &vendor, GuestFilesystemType::kExt4});
+  request.partition_policy.required_partitions = {"system", "vendor"};
+  const auto result = GsiImportPlanBuilder{}.build(request);
+  assert(!result.success);
+  assert(!result.errors.empty());
+}
+
 void test_rejects_invalid_digest() {
   MemoryImage system;
   auto metadata = make_system_metadata();
@@ -164,6 +176,7 @@ int main() {
   test_rejects_non_arm64_system();
   test_rejects_missing_system_partition();
   test_rejects_invalid_digest();
+  test_requires_digest_for_each_partition();
   test_rejects_mutable_source();
   return 0;
 }
