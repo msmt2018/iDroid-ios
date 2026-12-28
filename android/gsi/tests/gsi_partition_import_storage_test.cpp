@@ -205,6 +205,54 @@ void test_rejects_non_regular_current_pointer_without_blocking() {
   assert(error == "Current generation pointer is not a bounded regular file");
 }
 
+void test_rejects_committed_partition_tampering() {
+  TemporaryDirectory directory;
+  PosixGsiPartitionSetStorage storage(directory.path());
+  const auto system = bytes(31, 4096);
+  const auto vendor = bytes(41, 2048);
+  std::string error;
+  auto transaction = storage.begin_partition_set(descriptors(system, vendor), error);
+  assert(transaction != nullptr);
+  write_partition(*transaction, "system", system);
+  write_partition(*transaction, "vendor", vendor);
+  assert(transaction->commit_set(error));
+  auto current = storage.open_current_set(error);
+  assert(current != nullptr);
+  const std::string generation(current->generation_id());
+  current.reset();
+  const std::string path = directory.path() + "/sets/" + generation + "/vendor";
+  {
+    std::fstream image(path, std::ios::in | std::ios::out | std::ios::binary);
+    assert(image.good());
+    image.seekp(0);
+    const char changed = 'X';
+    image.write(&changed, 1);
+    image.flush();
+    assert(image.good());
+  }
+  assert(storage.open_current_set(error) == nullptr);
+  assert(error == "vendor: committed SHA-256 disagrees with manifest");
+}
+
+void test_rejects_missing_manifest() {
+  TemporaryDirectory directory;
+  PosixGsiPartitionSetStorage storage(directory.path());
+  const auto system = bytes(4, 4096);
+  const auto vendor = bytes(5, 2048);
+  std::string error;
+  auto transaction = storage.begin_partition_set(descriptors(system, vendor), error);
+  assert(transaction != nullptr);
+  write_partition(*transaction, "system", system);
+  write_partition(*transaction, "vendor", vendor);
+  assert(transaction->commit_set(error));
+  auto current = storage.open_current_set(error);
+  assert(current != nullptr);
+  const std::string generation(current->generation_id());
+  current.reset();
+  assert(::unlink((directory.path() + "/sets/" + generation + "/MANIFEST").c_str()) == 0);
+  assert(storage.open_current_set(error) == nullptr);
+}
+
 }  // namespace
 
 int main() {
