@@ -49,6 +49,17 @@ target_compile_options(zerodroid_gsi_contract
 include(CTest)
 
 if(BUILD_TESTING)
+  add_executable(sha256_test
+    tests/sha256_test.cpp
+  )
+  target_link_libraries(sha256_test
+    PRIVATE zerodroid_gsi_contract
+  )
+  target_compile_options(sha256_test
+    PRIVATE -Wall -Wextra -Wpedantic -Werror
+  )
+  add_test(NAME sha256_test COMMAND sha256_test)
+
   add_executable(gsi_image_descriptor_test
     tests/gsi_image_descriptor_test.cpp
   )
