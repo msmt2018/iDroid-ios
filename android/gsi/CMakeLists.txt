@@ -13,6 +13,7 @@ add_library(zerodroid_gsi_contract STATIC
   src/gsi_image_descriptor.cpp
   src/gsi_image_analyzer.cpp
   src/partitioned_gsi_metadata_source.cpp
+  src/partitioned_vintf_metadata.cpp
   src/vintf_metadata_validator.cpp
   src/vintf_compatibility_checker.cpp
   src/vintf_model_parser.cpp
@@ -51,6 +52,17 @@ if(BUILD_TESTING)
     PRIVATE -Wall -Wextra -Wpedantic -Werror
   )
   add_test(NAME gsi_image_descriptor_test COMMAND gsi_image_descriptor_test)
+
+  add_executable(partitioned_vintf_metadata_test
+    tests/partitioned_vintf_metadata_test.cpp
+  )
+  target_link_libraries(partitioned_vintf_metadata_test
+    PRIVATE zerodroid_gsi_contract
+  )
+  target_compile_options(partitioned_vintf_metadata_test
+    PRIVATE -Wall -Wextra -Wpedantic -Werror
+  )
+  add_test(NAME partitioned_vintf_metadata_test COMMAND partitioned_vintf_metadata_test)
 
   add_executable(partitioned_gsi_metadata_source_test
     tests/partitioned_gsi_metadata_source_test.cpp
