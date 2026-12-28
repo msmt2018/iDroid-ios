@@ -9,9 +9,11 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <span>
 #include <string>
+#include <sys/stat.h>
 #include <vector>
 #include <unistd.h>
 
@@ -135,6 +137,27 @@ void test_cancelled_transaction_is_not_visible() {
   assert(storage.open_current_partition("system", error) == nullptr);
 }
 
+void test_rejects_malformed_current_pointer() {
+  TemporaryDirectory directory;
+  {
+    std::ofstream pointer(directory.path() + "/CURRENT");
+    pointer << "../outside\n";
+  }
+  PosixGsiPartitionSetStorage storage(directory.path());
+  std::string error;
+  assert(storage.open_current_partition("system", error) == nullptr);
+  assert(error == "Current generation pointer is malformed");
+}
+
+void test_rejects_non_regular_current_pointer_without_blocking() {
+  TemporaryDirectory directory;
+  assert(::mkfifo((directory.path() + "/CURRENT").c_str(), 0600) == 0);
+  PosixGsiPartitionSetStorage storage(directory.path());
+  std::string error;
+  assert(storage.open_current_partition("system", error) == nullptr);
+  assert(error == "Current generation pointer is not a bounded regular file");
+}
+
 }  // namespace
 
 int main() {
@@ -142,5 +165,7 @@ int main() {
   test_incomplete_set_never_replaces_current_generation();
   test_rejects_unsafe_partition_names_and_duplicate_descriptors();
   test_cancelled_transaction_is_not_visible();
+  test_rejects_malformed_current_pointer();
+  test_rejects_non_regular_current_pointer_without_blocking();
   return 0;
 }
