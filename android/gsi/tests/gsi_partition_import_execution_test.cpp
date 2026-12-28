@@ -3,6 +3,7 @@
 #include "zerodroid/gsi/gsi_partition_import_execution.h"
 #include "support/memory_ext4_image.h"
 #include "zerodroid/gsi/sha256.h"
+#include "zerodroid/gsi/zip_archive.h"
 
 #include <algorithm>
 #include <array>
@@ -25,6 +26,113 @@ namespace {
 using namespace zerodroid::gsi;
 
 using MemoryImage = zerodroid::gsi::test_support::MemoryExt4Image;
+
+class MemoryZipSource final : public ZipRandomAccessSource {
+ public:
+  explicit MemoryZipSource(std::vector<std::uint8_t> bytes)
+      : bytes_(std::move(bytes)) {}
+  std::uint64_t size() const noexcept override { return bytes_.size(); }
+  bool read_at(std::uint64_t offset,
+               std::span<std::uint8_t> destination) const noexcept override {
+    if (offset > bytes_.size() ||
+        destination.size() > bytes_.size() - static_cast<std::size_t>(offset)) {
+      return false;
+    }
+    std::copy_n(bytes_.data() + static_cast<std::size_t>(offset),
+                destination.size(), destination.data());
+    return true;
+  }
+ private:
+  std::vector<std::uint8_t> bytes_;
+};
+
+void zip_put16(std::vector<std::uint8_t>& output, std::uint16_t value) {
+  output.push_back(static_cast<std::uint8_t>(value));
+  output.push_back(static_cast<std::uint8_t>(value >> 8U));
+}
+
+void zip_put32(std::vector<std::uint8_t>& output, std::uint32_t value) {
+  for (unsigned shift = 0; shift < 32; shift += 8) {
+    output.push_back(static_cast<std::uint8_t>(value >> shift));
+  }
+}
+
+std::uint32_t zip_crc32(std::span<const std::uint8_t> bytes) {
+  std::uint32_t crc = 0xffffffffU;
+  for (const auto byte : bytes) {
+    crc ^= byte;
+    for (int bit = 0; bit < 8; ++bit) {
+      const std::uint32_t mask = 0U - (crc & 1U);
+      crc = (crc >> 1U) ^ (0xedb88320U & mask);
+    }
+  }
+  return crc ^ 0xffffffffU;
+}
+
+std::vector<std::uint8_t> make_zip_members(
+    const std::vector<std::pair<std::string,
+                                const std::vector<std::uint8_t>*>>& members) {
+  struct CentralRecord {
+    std::string name;
+    std::uint32_t crc;
+    std::uint32_t size;
+    std::uint32_t local_offset;
+  };
+  std::vector<std::uint8_t> output;
+  std::vector<CentralRecord> records;
+  for (const auto& [name, payload] : members) {
+    const auto crc = zip_crc32(*payload);
+    const auto local_offset = static_cast<std::uint32_t>(output.size());
+    zip_put32(output, 0x04034b50U);
+    zip_put16(output, 20);
+    zip_put16(output, 0);
+    zip_put16(output, 0);
+    zip_put16(output, 0);
+    zip_put16(output, 0);
+    zip_put32(output, crc);
+    zip_put32(output, static_cast<std::uint32_t>(payload->size()));
+    zip_put32(output, static_cast<std::uint32_t>(payload->size()));
+    zip_put16(output, static_cast<std::uint16_t>(name.size()));
+    zip_put16(output, 0);
+    output.insert(output.end(), name.begin(), name.end());
+    output.insert(output.end(), payload->begin(), payload->end());
+    records.push_back({name, crc,
+                       static_cast<std::uint32_t>(payload->size()),
+                       local_offset});
+  }
+  const auto central_offset = static_cast<std::uint32_t>(output.size());
+  for (const auto& record : records) {
+    zip_put32(output, 0x02014b50U);
+    zip_put16(output, 0x0314);
+    zip_put16(output, 20);
+    zip_put16(output, 0);
+    zip_put16(output, 0);
+    zip_put16(output, 0);
+    zip_put16(output, 0);
+    zip_put32(output, record.crc);
+    zip_put32(output, record.size);
+    zip_put32(output, record.size);
+    zip_put16(output, static_cast<std::uint16_t>(record.name.size()));
+    zip_put16(output, 0);
+    zip_put16(output, 0);
+    zip_put16(output, 0);
+    zip_put16(output, 0);
+    zip_put32(output, 0100644U << 16U);
+    zip_put32(output, record.local_offset);
+    output.insert(output.end(), record.name.begin(), record.name.end());
+  }
+  const auto central_size =
+      static_cast<std::uint32_t>(output.size()) - central_offset;
+  zip_put32(output, 0x06054b50U);
+  zip_put16(output, 0);
+  zip_put16(output, 0);
+  zip_put16(output, static_cast<std::uint16_t>(records.size()));
+  zip_put16(output, static_cast<std::uint16_t>(records.size()));
+  zip_put32(output, central_size);
+  zip_put32(output, central_offset);
+  zip_put16(output, 0);
+  return output;
+}
 
 class Metadata final : public GsiMetadataSource {
  public:
@@ -149,6 +257,46 @@ void test_atomic_partition_set_commits_once() {
   assert(storage.published["vendor"] == vendor.bytes);
 }
 
+void test_zip_import_commits_all_partitions_atomically() {
+  MemoryImage system(0x11), vendor(0x22);
+  Metadata metadata;
+  const auto plan = make_plan(system, vendor, metadata,
+                              ContainerFormat::kZipArchive);
+  auto zip_source = std::make_shared<MemoryZipSource>(make_zip_members({
+      {"system.img", &system.bytes},
+      {"vendor.img", &vendor.bytes}}));
+  const auto parsed = ZipArchive::open(zip_source);
+  assert(parsed.ok());
+
+  Storage storage;
+  const auto result = GsiPartitionImportExecution{}.execute_zip(
+      plan, *parsed.archive, nullptr, storage);
+  assert(result.success && result.imported_partitions == 2);
+  assert(result.imported_bytes == system.size() + vendor.size());
+  assert(storage.begin_count == 1 && storage.committed && !storage.rolled_back);
+  assert(storage.published["system"] == system.bytes);
+  assert(storage.published["vendor"] == vendor.bytes);
+}
+
+void test_zip_valid_archive_imports_all_partitions() {
+  MemoryImage system(0x11), vendor(0x22);
+  Metadata metadata;
+  const auto plan = make_plan(system, vendor, metadata,
+                              ContainerFormat::kZipArchive);
+  auto zip_bytes = make_zip_members({
+      {"system.img", &system.bytes},
+      {"vendor.img", &vendor.bytes}});
+  const auto parsed = ZipArchive::open(
+      std::make_shared<MemoryZipSource>(std::move(zip_bytes)));
+  assert(parsed.ok());
+  Storage storage;
+  const auto* vendor_entry = parsed.archive->find_partition_image("vendor");
+  assert(vendor_entry != nullptr);
+  const auto result = GsiPartitionImportExecution{}.execute_zip(
+      plan, *parsed.archive, nullptr, storage);
+  assert(result.success && storage.committed);
+}
+
 void test_any_partition_write_failure_rolls_back_whole_set() {
   MemoryImage system(0x11), vendor(0x22);
   Metadata metadata;
@@ -241,6 +389,8 @@ void test_rejects_missing_partition_before_transaction() {
 
 int main() {
   test_atomic_partition_set_commits_once();
+  test_zip_import_commits_all_partitions_atomically();
+  test_zip_valid_archive_imports_all_partitions();
   test_any_partition_write_failure_rolls_back_whole_set();
   test_digest_mismatch_rolls_back_whole_set();
   test_cancellation_rolls_back_whole_set();
