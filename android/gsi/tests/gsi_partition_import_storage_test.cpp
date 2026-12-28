@@ -2,6 +2,7 @@
 
 #include "zerodroid/gsi/gsi_partition_import_storage.h"
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstddef>
