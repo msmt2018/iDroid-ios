@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <utility>
 #include <vector>
 
 namespace zerodroid::gsi {
@@ -186,7 +187,6 @@ SparseImageStreamResult SparseImageStream::expand(
           !read_bytes(source, payload_offset, fill.data(), fill.size(), error)) {
         return fail("invalid FILL chunk payload", false, expanded);
       }
-      for (unsigned i = 0; i < 4; ++i) buffer[i] = fill[i];
       std::size_t phase = 0;
       std::uint64_t remaining = chunk_bytes;
       while (remaining != 0) {
