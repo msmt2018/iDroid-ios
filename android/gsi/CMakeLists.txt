@@ -21,6 +21,7 @@ add_library(zerodroid_gsi_contract STATIC
   src/gsi_guest_system_image_set.cpp
   src/gsi_guest_block_device.cpp
   src/gsi_guest_mount_coordinator.cpp
+  src/gsi_guest_mount_namespace.cpp
   src/sha256.cpp
   src/gsi_image_analyzer.cpp
   src/partitioned_gsi_metadata_source.cpp
@@ -114,6 +115,11 @@ if(BUILD_TESTING)
   target_link_libraries(gsi_guest_mount_coordinator_test PRIVATE zerodroid_gsi_contract)
   target_compile_options(gsi_guest_mount_coordinator_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
   add_test(NAME gsi_guest_mount_coordinator_test COMMAND gsi_guest_mount_coordinator_test)
+
+  add_executable(gsi_guest_mount_namespace_test tests/gsi_guest_mount_namespace_test.cpp)
+  target_link_libraries(gsi_guest_mount_namespace_test PRIVATE zerodroid_gsi_contract)
+  target_compile_options(gsi_guest_mount_namespace_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME gsi_guest_mount_namespace_test COMMAND gsi_guest_mount_namespace_test)
 
   add_executable(gsi_guest_system_image_set_test tests/gsi_guest_system_image_set_test.cpp)
   target_link_libraries(gsi_guest_system_image_set_test PRIVATE zerodroid_gsi_contract)
