@@ -8,11 +8,19 @@
 #include "zerodroid/gsi/partitioned_gsi_metadata_source.h"
 #include "zerodroid/gsi/partitioned_vintf_compatibility.h"
 
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace zerodroid::gsi {
+
+struct GsiPartitionDigestDescriptor {
+  std::string partition_name;
+  std::uint64_t image_size_bytes = 0;
+  FilesystemFormat filesystem_format = FilesystemFormat::kUnknown;
+  std::string sha256;
+};
 
 struct GsiImportPlanRequest {
   std::vector<GsiPartitionImage> partitions;
@@ -21,6 +29,7 @@ struct GsiImportPlanRequest {
   Distribution distribution = Distribution::kUnknown;
   ContainerFormat container_format = ContainerFormat::kUnknown;
   std::string system_sha256;
+  std::map<std::string, std::string> partition_sha256;
   bool source_is_read_only = true;
   bool source_was_modified = false;
   bool artifact_claimed_gsi = true;
@@ -43,6 +52,8 @@ struct GsiImportPlan {
   vintf_compatibility() const noexcept {
     return vintf_compatibility_;
   }
+  [[nodiscard]] const std::vector<GsiPartitionDigestDescriptor>&
+  partition_digests() const noexcept { return partition_digests_; }
   [[nodiscard]] const std::vector<std::string>& warnings() const noexcept {
     return warnings_;
   }
@@ -54,6 +65,7 @@ struct GsiImportPlan {
   GsiPartitionSetReport partition_report_;
   PartitionedVintfLoadResult vintf_metadata_;
   PartitionedVintfCompatibilityReport vintf_compatibility_;
+  std::vector<GsiPartitionDigestDescriptor> partition_digests_;
   std::vector<std::string> warnings_;
 };
 
