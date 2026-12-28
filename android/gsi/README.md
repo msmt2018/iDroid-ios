@@ -255,3 +255,21 @@ mounting. The platform must obtain the root descriptors from the actual
 read-only guest mount and keep that mount alive while file handles are in use;
 this layer does not itself prove that a supplied descriptor came from the
 intended mount.
+
+
+## Mount resource lifetime and deferred cleanup
+
+The mount coordinator retains the image set, each block-device adapter, and each
+backend mount handle as one resource set. If explicit unmount fails and the
+coordinator is destroyed, it transfers the still-mounted resource set to the
+backend through `retain_failed_mounts`; it does not destroy the block devices
+or image set while the backend may still reference them.
+
+Every backend implementation must provide a non-throwing retention operation
+that stores the shared resource set until cleanup completes, and a
+`retry_orphaned_mounts` operation that retries unmount in reverse mount order.
+A resource may be removed from its set only after backend unmount succeeds.
+The backend itself must outlive the coordinator and must retain orphaned sets
+for as long as any underlying mount remains active. This contract prevents
+coordinator destruction from invalidating block-device references; it does
+not provide persistence across process termination or device reboot.

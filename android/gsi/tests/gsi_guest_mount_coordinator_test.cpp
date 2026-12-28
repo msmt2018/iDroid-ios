@@ -138,11 +138,41 @@ class TestBackend final : public GsiGuestMountBackend {
     return true;
   }
 
+  void retain_failed_mounts(
+      std::shared_ptr<GsiGuestMountResourceSet> resources) noexcept override {
+    orphaned.push_back(std::move(resources));
+  }
+
+  bool retry_orphaned_mounts(std::string& error) noexcept override {
+    for (auto set = orphaned.begin(); set != orphaned.end();) {
+      auto& resources = **set;
+      while (!resources.empty()) {
+        auto& resource = resources.at(resources.size() - 1);
+        std::string unmount_error;
+        if (!unmount(*resource.handle, unmount_error)) {
+          error = unmount_error;
+          return false;
+        }
+        resources.pop_back();
+      }
+      set = orphaned.erase(set);
+    }
+    error.clear();
+    return true;
+  }
+
+  std::size_t orphaned_mount_count() const noexcept {
+    std::size_t count = 0;
+    for (const auto& set : orphaned) count += set->size();
+    return count;
+  }
+
   std::string fail_mount;
   int fail_unmount_call = -1;
   int unmount_calls = 0;
   std::vector<std::string> mounted;
   std::vector<std::string> mount_points;
+  std::vector<std::shared_ptr<GsiGuestMountResourceSet>> orphaned;
 };
 
 std::unique_ptr<GsiGuestMountCoordinator> make_coordinator(
@@ -196,6 +226,24 @@ void test_failed_rollback_retains_handle_for_retry() {
   assert(coordinator->state() == GsiGuestMountState::kIdle);
 }
 
+void test_destructor_transfers_failed_mount_resources_to_backend() {
+  TestBackend backend;
+  backend.fail_unmount_call = 1;
+  {
+    auto coordinator = make_coordinator(backend);
+    std::string error;
+    assert(coordinator->mount(error));
+    assert(coordinator->mounted_partitions().size() == 3);
+  }
+  assert(backend.orphaned_mount_count() == 3);
+  assert(backend.mounted.size() == 3);
+  backend.fail_unmount_call = -1;
+  std::string error;
+  assert(backend.retry_orphaned_mounts(error));
+  assert(backend.orphaned_mount_count() == 0);
+  assert(backend.mounted.empty());
+}
+
 void test_unmount_failure_keeps_resources_and_can_retry() {
   TestBackend backend;
   auto coordinator = make_coordinator(backend);
@@ -217,5 +265,6 @@ int main() {
   test_mount_failure_rolls_back_prior_partitions();
   test_failed_rollback_retains_handle_for_retry();
   test_unmount_failure_keeps_resources_and_can_retry();
+  test_destructor_transfers_failed_mount_resources_to_backend();
   return 0;
 }
