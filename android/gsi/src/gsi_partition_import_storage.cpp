@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "zerodroid/gsi/gsi_partition_import_storage.h"
+#include "zerodroid/gsi/gsi_partition_set_manifest.h"
+#include "zerodroid/gsi/sha256.h"
 
 #include <algorithm>
 #include <array>
@@ -10,6 +12,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <dirent.h>
 #include <fcntl.h>
 #include <limits>
 #include <map>
@@ -111,6 +114,21 @@ std::string make_generation_name() {
                      1, std::memory_order_relaxed));
 }
 
+std::string digest_source(const GuestImageSource& source, std::string& error) {
+  Sha256 digest;
+  std::array<std::uint8_t, 64U * 1024U> buffer{};
+  std::uint64_t offset = 0;
+  while (offset < source.size()) {
+    const auto count = static_cast<std::size_t>(std::min<std::uint64_t>(
+        buffer.size(), source.size() - offset));
+    if (!source.read_at(offset, buffer.data(), count, error)) return {};
+    digest.update(std::span<const std::uint8_t>(buffer.data(), count));
+    offset += count;
+  }
+  error.clear();
+  return digest.finish();
+}
+
 class PosixFileImageSource final : public GuestImageSource {
  public:
   PosixFileImageSource(UniqueFd fd, std::uint64_t size)
@@ -158,10 +176,12 @@ class PosixPartitionSetSnapshot final
     : public GsiGuestPartitionSetSnapshot {
  public:
   PosixPartitionSetSnapshot(UniqueFd generation_fd, std::string generation,
-                           std::vector<std::string> partitions)
+                           std::vector<GsiPartitionManifestEntry> descriptors)
       : generation_fd_(std::move(generation_fd)),
         generation_(std::move(generation)),
-        partitions_(std::move(partitions)) {}
+        descriptors_(std::move(descriptors)) {
+    for (const auto& descriptor : descriptors_) partitions_.push_back(descriptor.partition_name);
+  }
 
   std::string_view generation_id() const noexcept override {
     return generation_;
@@ -169,6 +189,10 @@ class PosixPartitionSetSnapshot final
 
   const std::vector<std::string>& partition_names() const noexcept override {
     return partitions_;
+  }
+
+  const std::vector<GsiPartitionManifestEntry>& partition_descriptors() const noexcept override {
+    return descriptors_;
   }
 
   std::unique_ptr<GuestImageSource> open_partition(
@@ -201,6 +225,7 @@ class PosixPartitionSetSnapshot final
   UniqueFd generation_fd_;
   std::string generation_;
   std::vector<std::string> partitions_;
+  std::vector<GsiPartitionManifestEntry> descriptors_;
 };
 
 class PosixPartitionSetTransaction final
@@ -209,6 +234,9 @@ class PosixPartitionSetTransaction final
   struct PartitionState {
     std::uint64_t expected_size = 0;
     std::uint64_t written_size = 0;
+    FilesystemFormat filesystem_format = FilesystemFormat::kUnknown;
+    std::string expected_sha256;
+    Sha256 digest;
     UniqueFd file;
   };
 
@@ -247,6 +275,7 @@ class PosixPartitionSetTransaction final
         !write_all(state.file.get(), bytes.data(), bytes.size(), error)) {
       return false;
     }
+    state.digest.update(bytes);
     state.written_size += bytes.size();
     return true;
   }
@@ -256,17 +285,37 @@ class PosixPartitionSetTransaction final
       error = "Partition-set transaction is already finished";
       return false;
     }
+    std::vector<GsiPartitionManifestEntry> manifest_entries;
+    manifest_entries.reserve(partitions_.size());
     for (auto& [name, state] : partitions_) {
       if (state.written_size != state.expected_size) {
         error = name + ": staged byte count does not match the declared size";
         return false;
       }
+      const std::string actual_digest = state.digest.finish();
+      if (actual_digest != state.expected_sha256) {
+        error = name + ": staged SHA-256 does not match the import descriptor";
+        return false;
+      }
+      manifest_entries.push_back({name, state.expected_size,
+                                  state.filesystem_format, actual_digest});
       if (::fsync(state.file.get()) != 0) {
         error = system_error("fsync partition");
         return false;
       }
       state.file.reset();
     }
+    std::string manifest_contents;
+    if (!GsiPartitionSetManifest::encode(manifest_entries, manifest_contents, error)) return false;
+    UniqueFd manifest(::openat(generation_fd_.get(), "MANIFEST",
+                               O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600));
+    if (!manifest) { error = system_error("create partition manifest"); return false; }
+    if (!write_all(manifest.get(), reinterpret_cast<const std::uint8_t*>(manifest_contents.data()), manifest_contents.size(), error) ||
+        ::fsync(manifest.get()) != 0) {
+      if (error.empty()) error = system_error("fsync partition manifest");
+      return false;
+    }
+    manifest.reset();
     if (::fsync(generation_fd_.get()) != 0) {
       error = system_error("fsync staging generation");
       return false;
@@ -328,6 +377,7 @@ class PosixPartitionSetTransaction final
       state.file.reset();
       (void)::unlinkat(generation_fd_.get(), name.c_str(), 0);
     }
+    (void)::unlinkat(generation_fd_.get(), "MANIFEST", 0);
     generation_fd_.reset();
     if (moved_to_sets_) {
       (void)::unlinkat(sets_fd_.get(), generation_.c_str(), AT_REMOVEDIR);
@@ -378,7 +428,8 @@ PosixGsiPartitionSetStorage::begin_partition_set(
     if (!states.emplace(
              partition.partition_name,
              PosixPartitionSetTransaction::PartitionState{
-                 partition.image_size_bytes, 0, UniqueFd{}})
+                 partition.image_size_bytes, 0, partition.filesystem_format,
+                 partition.sha256, Sha256{}, UniqueFd{}})
              .second) {
       error = "Partition descriptors contain duplicate names";
       return nullptr;
@@ -523,33 +574,86 @@ PosixGsiPartitionSetStorage::open_current_set(std::string& error) const {
     return nullptr;
   }
 
-  std::vector<std::string> partitions;
-  constexpr std::string_view kPartitionNames[] = {
-      "system", "vendor", "system_ext", "product", "odm"};
-  for (const auto name : kPartitionNames) {
-    const std::string owned_name(name);
-    struct stat status {};
-    if (::fstatat(generation_fd.get(), owned_name.c_str(), &status,
-                  AT_SYMLINK_NOFOLLOW) != 0) {
-      if (errno == ENOENT) continue;
-      error = system_error("inspect committed partition");
-      return nullptr;
-    }
-    if (!S_ISREG(status.st_mode) || status.st_size < 0) {
-      error = "Committed partition entry is not a regular file";
-      return nullptr;
-    }
-    partitions.push_back(owned_name);
+  UniqueFd manifest_fd(::openat(generation_fd.get(), "MANIFEST",
+                                O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
+  if (!manifest_fd) {
+    error = system_error("open committed partition manifest");
+    return nullptr;
   }
-  if (std::find(partitions.begin(), partitions.end(), "system") ==
-      partitions.end()) {
-    error = "Committed guest generation does not contain system";
+  struct stat manifest_status {};
+  if (::fstat(manifest_fd.get(), &manifest_status) != 0 ||
+      !S_ISREG(manifest_status.st_mode) || manifest_status.st_size <= 0 ||
+      manifest_status.st_size > 2048) {
+    error = "Committed partition manifest is not a bounded regular file";
+    return nullptr;
+  }
+  std::string manifest_contents(static_cast<std::size_t>(manifest_status.st_size), '\0');
+  std::size_t manifest_read = 0;
+  while (manifest_read < manifest_contents.size()) {
+    const ssize_t count = ::read(manifest_fd.get(), manifest_contents.data() + manifest_read,
+                                 manifest_contents.size() - manifest_read);
+    if (count < 0 && errno == EINTR) continue;
+    if (count <= 0) {
+      error = count == 0 ? "Unexpected end of partition manifest"
+                         : system_error("read partition manifest");
+      return nullptr;
+    }
+    manifest_read += static_cast<std::size_t>(count);
+  }
+  std::vector<GsiPartitionManifestEntry> descriptors;
+  if (!GsiPartitionSetManifest::decode(manifest_contents, descriptors, error)) return nullptr;
+
+  std::vector<std::string> actual_names;
+  for (const auto& descriptor : descriptors) {
+    struct stat status {};
+    if (::fstatat(generation_fd.get(), descriptor.partition_name.c_str(),
+                  &status, AT_SYMLINK_NOFOLLOW) != 0) {
+      error = system_error("inspect manifest partition");
+      return nullptr;
+    }
+    if (!S_ISREG(status.st_mode) || status.st_size < 0 ||
+        static_cast<std::uint64_t>(status.st_size) != descriptor.image_size_bytes) {
+      error = descriptor.partition_name + ": committed file size/type disagrees with manifest";
+      return nullptr;
+    }
+    UniqueFd image(::openat(generation_fd.get(), descriptor.partition_name.c_str(),
+                            O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
+    if (!image) {
+      error = system_error("open partition for manifest verification");
+      return nullptr;
+    }
+    PosixFileImageSource source(std::move(image), descriptor.image_size_bytes);
+    const std::string actual_digest = digest_source(source, error);
+    if (!error.empty()) return nullptr;
+    if (actual_digest != descriptor.sha256) {
+      error = descriptor.partition_name + ": committed SHA-256 disagrees with manifest";
+      return nullptr;
+    }
+    actual_names.push_back(descriptor.partition_name);
+  }
+
+  DIR* directory = ::fdopendir(::dup(generation_fd.get()));
+  if (directory == nullptr) {
+    error = system_error("enumerate committed generation");
+    return nullptr;
+  }
+  bool unexpected_entry = false;
+  while (dirent* entry = ::readdir(directory)) {
+    const std::string_view name(entry->d_name);
+    if (name == "." || name == ".." || name == "MANIFEST") continue;
+    if (std::find(actual_names.begin(), actual_names.end(), name) == actual_names.end()) {
+      unexpected_entry = true;
+      break;
+    }
+  }
+  ::closedir(directory);
+  if (unexpected_entry) {
+    error = "Committed generation contains an unlisted entry";
     return nullptr;
   }
   error.clear();
   return std::make_unique<PosixPartitionSetSnapshot>(
-      std::move(generation_fd), std::move(generation),
-      std::move(partitions));
+      std::move(generation_fd), std::move(generation), std::move(descriptors));
 }
 
 std::unique_ptr<GuestImageSource>
