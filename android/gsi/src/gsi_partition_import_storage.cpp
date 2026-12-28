@@ -84,21 +84,6 @@ bool write_all(int fd, const std::uint8_t* bytes, std::size_t length,
   return true;
 }
 
-bool read_all(int fd, std::uint8_t* bytes, std::size_t length,
-              std::string& error) {
-  std::size_t read_bytes = 0;
-  while (read_bytes < length) {
-    const ssize_t count = ::read(fd, bytes + read_bytes, length - read_bytes);
-    if (count < 0 && errno == EINTR) continue;
-    if (count <= 0) {
-      error = count == 0 ? "Unexpected end of file" : system_error("read");
-      return false;
-    }
-    read_bytes += static_cast<std::size_t>(count);
-  }
-  return true;
-}
-
 bool ensure_directory(int parent_fd, const char* name, std::string& error) {
   if (::mkdirat(parent_fd, name, 0700) != 0 && errno != EEXIST) {
     error = system_error("mkdirat");
