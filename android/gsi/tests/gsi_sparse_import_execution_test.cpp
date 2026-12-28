@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "zerodroid/gsi/gsi_sparse_import_execution.h"
+#include "support/memory_ext4_image.h"
 #include "zerodroid/gsi/sha256.h"
 
 #include <algorithm>
@@ -21,30 +22,7 @@
 namespace {
 using namespace zerodroid::gsi;
 
-class MemoryImage final : public GuestImageSource {
- public:
-  MemoryImage() : bytes(16384, 0) {
-    put32(1028, 4); put32(1048, 2); put16(1080, 0xEF53);
-  }
-  std::uint64_t size() const noexcept override { return bytes.size(); }
-  bool read_at(std::uint64_t offset, void* destination, std::size_t length,
-               std::string& error) const override {
-    if (offset > bytes.size() || length > bytes.size() - offset) {
-      error = "out of range"; return false;
-    }
-    std::copy_n(bytes.data() + static_cast<std::size_t>(offset), length,
-                static_cast<std::uint8_t*>(destination));
-    return true;
-  }
-  void put16(std::size_t o, std::uint16_t v) {
-    bytes[o] = static_cast<std::uint8_t>(v);
-    bytes[o + 1] = static_cast<std::uint8_t>(v >> 8U);
-  }
-  void put32(std::size_t o, std::uint32_t v) {
-    for (unsigned i = 0; i < 4; ++i) bytes[o + i] = static_cast<std::uint8_t>(v >> (i * 8U));
-  }
-  std::vector<std::uint8_t> bytes;
-};
+using MemoryImage = zerodroid::gsi::test_support::MemoryExt4Image;
 
 class Metadata final : public GsiMetadataSource {
  public:
