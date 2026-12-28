@@ -14,10 +14,12 @@ namespace {
 class MemoryImage final : public zerodroid::gsi::GuestImageSource {
  public:
   explicit MemoryImage(std::size_t size = 16384) : bytes(size, 0) {
-    put32(1024 + 4, 4);
-    put32(1024 + 24, 2);
-    put16(1024 + 56, 0xEF53);
-    put32(1024 + 96, 0);
+    if (bytes.size() >= 2048) {
+      put32(1024 + 4, 4);
+      put32(1024 + 24, 2);
+      put16(1024 + 56, 0xEF53);
+      put32(1024 + 96, 0);
+    }
   }
 
   std::uint64_t size() const noexcept override { return bytes.size(); }
