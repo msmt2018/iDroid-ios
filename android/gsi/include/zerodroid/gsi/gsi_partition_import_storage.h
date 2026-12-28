@@ -3,6 +3,7 @@
 #pragma once
 
 #include "zerodroid/gsi/gsi_partition_import_execution.h"
+#include "zerodroid/gsi/gsi_guest_partition_store.h"
 
 #include <memory>
 #include <string>
@@ -13,7 +14,8 @@ namespace zerodroid::gsi {
 // POSIX-backed generation store. The root directory must be inside the
 // application's private container and must not be writable by untrusted peers.
 // A complete partition generation is made visible by one atomic CURRENT rename.
-class PosixGsiPartitionSetStorage final : public GsiPartitionSetImportStorage {
+class PosixGsiPartitionSetStorage final : public GsiPartitionSetImportStorage,
+                                        public GsiGuestPartitionStore {
  public:
   explicit PosixGsiPartitionSetStorage(std::string root_directory);
 
@@ -24,6 +26,9 @@ class PosixGsiPartitionSetStorage final : public GsiPartitionSetImportStorage {
 
   [[nodiscard]] std::unique_ptr<GuestImageSource> open_current_partition(
       std::string_view partition_name, std::string& error) const;
+
+  [[nodiscard]] std::unique_ptr<GsiGuestPartitionSetSnapshot>
+  open_current_set(std::string& error) const override;
 
  private:
   std::string root_directory_;
