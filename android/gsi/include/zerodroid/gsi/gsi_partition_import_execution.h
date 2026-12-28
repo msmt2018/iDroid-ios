@@ -4,6 +4,7 @@
 
 #include "zerodroid/gsi/gsi_import_plan.h"
 #include "zerodroid/gsi/guest_filesystem_image_probe.h"
+#include "zerodroid/gsi/zip_archive.h"
 
 #include <atomic>
 #include <cstddef>
@@ -95,6 +96,13 @@ class GsiPartitionImportExecution final {
   [[nodiscard]] GsiPartitionImportResult execute(
       const std::shared_ptr<const GsiImportPlan>& plan,
       const std::vector<GsiPartitionImportInput>& inputs,
+      GsiPartitionSetImportStorage& storage,
+      const GsiPartitionImportOptions& options = {}) const;
+
+  [[nodiscard]] GsiPartitionImportResult execute_zip(
+      const std::shared_ptr<const GsiImportPlan>& plan,
+      const ZipArchive& archive,
+      const ZipRawDeflateDecoder* deflate_decoder,
       GsiPartitionSetImportStorage& storage,
       const GsiPartitionImportOptions& options = {}) const;
 };
