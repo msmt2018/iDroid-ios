@@ -25,6 +25,8 @@ struct GsiPartitionDigestDescriptor {
 struct GsiImportPlanRequest {
   std::vector<GsiPartitionImage> partitions;
   GsiPartitionSetPolicy partition_policy;
+  // Legacy injection point retained for source compatibility. The builder
+  // deliberately ignores it and reads metadata from validated image sources.
   GsiPartitionMetadataSources metadata_sources;
   Distribution distribution = Distribution::kUnknown;
   ContainerFormat container_format = ContainerFormat::kUnknown;
