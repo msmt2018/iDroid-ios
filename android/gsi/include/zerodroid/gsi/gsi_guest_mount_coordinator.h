@@ -63,6 +63,8 @@ class GsiGuestMountBackend {
  public:
   virtual ~GsiGuestMountBackend() = default;
 
+  // A failed return or exception must leave the backend unmounted for this
+  // partition. A successful return transfers the live mount handle to caller.
   [[nodiscard]] virtual std::unique_ptr<GsiGuestMountHandle> mount_read_only(
       std::string_view partition_name, std::string_view mount_point,
       const GsiGuestBlockDevice& block_device, std::string& error) = 0;

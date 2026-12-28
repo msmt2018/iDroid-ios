@@ -94,9 +94,13 @@ bool GsiGuestMountCoordinator::mount(std::string& error) {
       auto block_device =
           std::make_unique<GsiGuestBlockDevice>(*partition->image);
       const auto mount_point = mount_point_for(name);
+      resources_->mounted_.push_back(
+          {std::string(name), mount_point, std::move(block_device), nullptr});
+      auto& pending_resource = resources_->mounted_.back();
       auto handle = backend_.mount_read_only(
-          name, mount_point, *block_device, error);
+          name, mount_point, *pending_resource.block_device, error);
       if (!handle) {
+        resources_->mounted_.pop_back();
         if (error.empty()) {
           error = "Backend failed to mount " + std::string(name);
         }
@@ -106,10 +110,7 @@ bool GsiGuestMountCoordinator::mount(std::string& error) {
         }
         return false;
       }
-
-      resources_->mounted_.push_back(
-          {std::string(name), mount_point, std::move(block_device),
-           std::move(handle)});
+      pending_resource.handle = std::move(handle);
     }
   } catch (const std::exception& exception) {
     error = std::string("Guest partition mount threw: ") + exception.what();
