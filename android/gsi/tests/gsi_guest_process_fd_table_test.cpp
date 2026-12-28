@@ -119,11 +119,11 @@ void test_dup2_replaces_target_and_self_dup_is_noop() {
                                          error);
   const int second = table.open_read_only("/system/two", GsiGuestFdFlag::kNone,
                                           error);
-  assert(table.duplicate_to(first, second, GsiGuestFdFlag::kCloseOnExec, error));
+  assert(table.duplicate_to(first, second, error));
   GsiGuestFdStat stat;
   assert(table.get_stat(second, stat, error));
   assert(!stat.close_on_exec);
-  assert(table.duplicate_to(first, first, GsiGuestFdFlag::kCloseOnExec, error));
+  assert(table.duplicate_to(first, first, error));
   assert(table.get_stat(first, stat, error));
   assert(!stat.close_on_exec);
   char buffer[3]{};

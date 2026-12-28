@@ -311,9 +311,29 @@ descriptor.
 This is a userspace contract layer, not yet a complete Linux syscall ABI.
 It does not implement writable opens, pipes, sockets, device nodes, poll/epoll,
 fcntl flags beyond close-on-exec, fork inheritance, exec image replacement,
-or per-process resource limits. The caller must invoke `close_on_exec` at the
-exec transition and `close_all` at process teardown. The table's VFS must
-outlive the table.
+or per-process resource limits. `duplicate_to` follows `dup2` close-on-exec semantics and always clears
+that flag on the replaced descriptor. The caller must invoke `close_on_exec`
+at the exec transition and `close_all` at process teardown. The table's VFS
+must outlive the table.
+
+
+
+## Guest inode identity cache
+
+`GsiGuestInodeCache` stores node metadata under the pair of native device and
+inode identifiers. It uses a bounded least-recently-used index, updates an
+existing identity in place, and exposes explicit per-identity invalidation and
+whole-cache clearing. Lookup, insertion, invalidation, and clearing are
+serialized by an internal mutex. The cache capacity must be greater than zero.
+
+The identity is scoped to the mounted filesystem view supplied by the
+platform. This cache does not synthesize inode-generation numbers, resolve
+paths, validate mount provenance, or provide Linux dentry semantics. Because
+the current guest VFS is read-only, callers may retain entries while the
+underlying mount remains unchanged; callers must invalidate entries when a
+mount is replaced or the platform detects filesystem identity changes. A
+device/inode pair can be reused after unmount/remount, so cache instances
+should be scoped to one mounted guest filesystem lifetime.
 
 ## Mount resource lifetime and deferred cleanup
 

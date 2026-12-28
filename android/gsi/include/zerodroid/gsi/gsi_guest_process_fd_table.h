@@ -48,7 +48,7 @@ class GsiGuestProcessFdTable final {
   [[nodiscard]] int duplicate(int descriptor, GsiGuestFdFlag flags,
                               std::string& error);
   [[nodiscard]] bool duplicate_to(int source, int target,
-                                  GsiGuestFdFlag flags, std::string& error);
+                                  std::string& error);
   [[nodiscard]] bool close(int descriptor, std::string& error);
   [[nodiscard]] std::size_t close_on_exec() noexcept;
   void close_all() noexcept;

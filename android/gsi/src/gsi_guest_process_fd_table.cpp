@@ -200,7 +200,7 @@ int GsiGuestProcessFdTable::duplicate(
 }
 
 bool GsiGuestProcessFdTable::duplicate_to(
-    int source, int target, GsiGuestFdFlag flags, std::string& error) {
+    int source, int target, std::string& error) {
   if (target < 0) {
     error = "Guest target descriptor must be non-negative";
     return false;
@@ -219,7 +219,7 @@ bool GsiGuestProcessFdTable::duplicate_to(
 
   const auto description = found->second.description;
   descriptors_.insert_or_assign(
-      target, DescriptorEntry{description, has_close_on_exec(flags)});
+      target, DescriptorEntry{description, false});
   error.clear();
   return true;
 }
