@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -87,7 +88,7 @@ void test_expands_all_chunk_types_and_verifies_crc() {
   VectorSink sink;
   std::vector<SparseImageStreamProgress> progress;
   SparseImageStreamOptions options;
-  options.buffer_bytes = 8;
+  options.buffer_bytes = 3;
   options.on_progress = [&progress](const auto& value) {
     progress.push_back(value);
   };
