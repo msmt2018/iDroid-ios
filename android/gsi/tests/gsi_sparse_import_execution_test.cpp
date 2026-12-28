@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -171,6 +172,22 @@ void test_sparse_crc_failure_rolls_back() {
   auto result = GsiSparseImportExecution{}.execute(plan, source, storage);
   assert(!result.success && storage.rolled_back && !storage.committed);
 }
+void test_progress_callback_exception_rolls_back() {
+  auto raw = image_bytes();
+  MemoryImage image; Metadata metadata;
+  auto plan = plan_for(image, metadata, digest_of(raw));
+  Source source(sparse(raw)); Storage storage;
+  GsiSparseImportOptions options;
+  options.on_progress = [](const auto& progress) {
+    if (progress.phase == GsiSparseImportPhase::kExpanding)
+      throw std::runtime_error("observer failure");
+  };
+  const auto result = GsiSparseImportExecution{}.execute(
+      plan, source, storage, options);
+  assert(!result.success && result.final_phase == GsiSparseImportPhase::kFailed);
+  assert(!storage.committed && storage.rolled_back);
+}
+
 void test_cancellation_rolls_back() {
   auto raw = image_bytes();
   MemoryImage image; Metadata metadata;
@@ -192,5 +209,6 @@ int main() {
   test_digest_mismatch_rolls_back();
   test_sparse_crc_failure_rolls_back();
   test_cancellation_rolls_back();
+  test_progress_callback_exception_rolls_back();
   return 0;
 }
