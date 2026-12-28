@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#pragma once
+
+#include "zerodroid/gsi/gsi_guest_mount_namespace.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace zerodroid::gsi {
+
+struct GsiGuestPartitionRoot final {
+  std::string partition_name;
+  int directory_fd = -1;
+};
+
+class GsiGuestFileHandle final {
+ public:
+  explicit GsiGuestFileHandle(int fd, std::uint64_t size) noexcept;
+  ~GsiGuestFileHandle();
+
+  GsiGuestFileHandle(const GsiGuestFileHandle&) = delete;
+  GsiGuestFileHandle& operator=(const GsiGuestFileHandle&) = delete;
+  GsiGuestFileHandle(GsiGuestFileHandle&& other) noexcept;
+  GsiGuestFileHandle& operator=(GsiGuestFileHandle&& other) noexcept;
+
+  [[nodiscard]] std::uint64_t size() const noexcept;
+  [[nodiscard]] bool read_at(std::uint64_t offset, void* destination,
+                             std::size_t length, std::string& error) const;
+  [[nodiscard]] bool valid() const noexcept;
+
+ private:
+  int fd_ = -1;
+  std::uint64_t size_ = 0;
+};
+
+class GsiGuestFileAccess final {
+ public:
+  GsiGuestFileAccess() = default;
+  ~GsiGuestFileAccess() = default;
+
+  GsiGuestFileAccess(const GsiGuestFileAccess&) = delete;
+  GsiGuestFileAccess& operator=(const GsiGuestFileAccess&) = delete;
+  GsiGuestFileAccess(GsiGuestFileAccess&&) noexcept = default;
+  GsiGuestFileAccess& operator=(GsiGuestFileAccess&&) noexcept = default;
+
+  [[nodiscard]] static std::unique_ptr<GsiGuestFileAccess> create(
+      GsiGuestMountNamespace guest_namespace,
+      const std::vector<GsiGuestPartitionRoot>& partition_roots,
+      std::string& error);
+
+  [[nodiscard]] std::unique_ptr<GsiGuestFileHandle> open_read_only(
+      std::string_view guest_absolute_path, std::string& error) const;
+
+  [[nodiscard]] std::size_t partition_count() const noexcept;
+
+ private:
+  struct Root final {
+    int fd = -1;
+    Root() = default;
+    explicit Root(int value) noexcept : fd(value) {}
+    ~Root();
+    Root(const Root&) = delete;
+    Root& operator=(const Root&) = delete;
+    Root(Root&& other) noexcept;
+    Root& operator=(Root&& other) noexcept;
+  };
+
+  GsiGuestMountNamespace namespace_;
+  std::map<std::string, Root, std::less<>> roots_;
+};
+
+}  // namespace zerodroid::gsi

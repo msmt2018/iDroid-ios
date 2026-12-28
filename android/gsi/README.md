@@ -229,3 +229,29 @@ already-open partition root, refuse symlink following (or prove the resolved
 descriptor remains beneath that root), use descriptor-relative operations, and
 avoid check-then-open races. The namespace must never be treated as a substitute
 for those filesystem-level controls.
+
+
+## Descriptor-relative guest file access
+
+`GsiGuestFileAccess` turns the logical mount namespace into a read-only file
+access boundary. The platform adapter supplies one already-open directory file
+descriptor for each mounted partition. The access object duplicates and owns
+those descriptors, validates that each is a directory, and requires an exact
+one-to-one mapping with the namespace's mounted partitions.
+
+A guest absolute path is first routed through `GsiGuestMountNamespace`.
+The resulting partition-relative path is then opened from that partition's
+directory descriptor using component-by-component `openat`. Every component
+is opened with `O_NOFOLLOW`; intermediate components additionally require
+`O_DIRECTORY`. The final target must be a regular file. This rejects
+symlinks (including symlinks that would point outside the partition), traversal,
+directories, special files, and cross-partition path substitution without
+resolving a host pathname.
+
+Returned file handles own their descriptors independently of the access
+object and support bounded positional reads with `pread`. The implementation
+does not provide writes, directory enumeration, symlink following, or
+mounting. The platform must obtain the root descriptors from the actual
+read-only guest mount and keep that mount alive while file handles are in use;
+this layer does not itself prove that a supplied descriptor came from the
+intended mount.

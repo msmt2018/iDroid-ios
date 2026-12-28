@@ -1,0 +1,298 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "zerodroid/gsi/gsi_guest_file_access.h"
+
+#include <cerrno>
+#include <fcntl.h>
+#include <limits>
+#include <string>
+#include <string_view>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <utility>
+#include <vector>
+
+namespace zerodroid::gsi {
+namespace {
+
+void close_fd(int& fd) noexcept {
+  if (fd >= 0) {
+    const int value = fd;
+    fd = -1;
+    while (::close(value) < 0 && errno == EINTR) {
+    }
+  }
+}
+
+bool valid_component(std::string_view component) noexcept {
+  return !component.empty() && component != "." && component != ".." &&
+         component.find('/') == std::string_view::npos &&
+         component.find('\\') == std::string_view::npos &&
+         component.find('\0') == std::string_view::npos;
+}
+
+bool split_relative_path(std::string_view path,
+                         std::vector<std::string_view>& components,
+                         std::string& error) {
+  if (path.empty()) {
+    error = "Guest path identifies a partition root, not a regular file";
+    return false;
+  }
+  std::size_t begin = 0;
+  while (begin < path.size()) {
+    const auto separator = path.find('/', begin);
+    const auto end = separator == std::string_view::npos ? path.size() : separator;
+    const auto component = path.substr(begin, end - begin);
+    if (!valid_component(component)) {
+      error = "Guest file path contains an invalid component";
+      return false;
+    }
+    components.push_back(component);
+    if (separator == std::string_view::npos) break;
+    begin = separator + 1;
+    if (begin == path.size()) {
+      error = "Guest file path has a trailing separator";
+      return false;
+    }
+  }
+  if (components.empty()) {
+    error = "Guest file path has no components";
+    return false;
+  }
+  return true;
+}
+
+int duplicate_cloexec(int fd) noexcept {
+#ifdef F_DUPFD_CLOEXEC
+  return ::fcntl(fd, F_DUPFD_CLOEXEC, 0);
+#else
+  const int copy = ::dup(fd);
+  if (copy < 0) return -1;
+  const int flags = ::fcntl(copy, F_GETFD);
+  if (flags < 0 || ::fcntl(copy, F_SETFD, flags | FD_CLOEXEC) < 0) {
+    const int saved_errno = errno;
+    ::close(copy);
+    errno = saved_errno;
+    return -1;
+  }
+  return copy;
+#endif
+}
+
+}  // namespace
+
+GsiGuestFileHandle::GsiGuestFileHandle(int fd, std::uint64_t size) noexcept
+    : fd_(fd), size_(size) {}
+
+GsiGuestFileHandle::~GsiGuestFileHandle() {
+  close_fd(fd_);
+}
+
+GsiGuestFileHandle::GsiGuestFileHandle(GsiGuestFileHandle&& other) noexcept
+    : fd_(other.fd_), size_(other.size_) {
+  other.fd_ = -1;
+  other.size_ = 0;
+}
+
+GsiGuestFileHandle& GsiGuestFileHandle::operator=(
+    GsiGuestFileHandle&& other) noexcept {
+  if (this != &other) {
+    close_fd(fd_);
+    fd_ = other.fd_;
+    size_ = other.size_;
+    other.fd_ = -1;
+    other.size_ = 0;
+  }
+  return *this;
+}
+
+std::uint64_t GsiGuestFileHandle::size() const noexcept {
+  return size_;
+}
+
+bool GsiGuestFileHandle::valid() const noexcept {
+  return fd_ >= 0;
+}
+
+bool GsiGuestFileHandle::read_at(std::uint64_t offset, void* destination,
+                                 std::size_t length,
+                                 std::string& error) const {
+  if (fd_ < 0) {
+    error = "Guest file handle is closed";
+    return false;
+  }
+  if (length != 0 && destination == nullptr) {
+    error = "Guest file read destination is null";
+    return false;
+  }
+  if (offset > size_ || length > size_ - offset) {
+    error = "Guest file read exceeds the file size";
+    return false;
+  }
+  if (offset > static_cast<std::uint64_t>(
+                   std::numeric_limits<off_t>::max())) {
+    error = "Guest file offset exceeds the platform limit";
+    return false;
+  }
+
+  auto* output = static_cast<unsigned char*>(destination);
+  std::size_t completed = 0;
+  while (completed < length) {
+    const auto remaining = length - completed;
+    const auto maximum = static_cast<std::size_t>(
+        std::numeric_limits<ssize_t>::max());
+    const auto request = remaining < maximum ? remaining : maximum;
+    const auto position = offset + completed;
+    if (position > static_cast<std::uint64_t>(
+                       std::numeric_limits<off_t>::max())) {
+      error = "Guest file read position exceeds the platform limit";
+      return false;
+    }
+    const ssize_t count =
+        ::pread(fd_, output + completed, request, static_cast<off_t>(position));
+    if (count < 0) {
+      if (errno == EINTR) continue;
+      error = "Guest file read failed";
+      return false;
+    }
+    if (count == 0) {
+      error = "Guest file was truncated while being read";
+      return false;
+    }
+    completed += static_cast<std::size_t>(count);
+  }
+  error.clear();
+  return true;
+}
+
+GsiGuestFileAccess::Root::~Root() {
+  close_fd(fd);
+}
+
+GsiGuestFileAccess::Root::Root(Root&& other) noexcept : fd(other.fd) {
+  other.fd = -1;
+}
+
+GsiGuestFileAccess::Root& GsiGuestFileAccess::Root::operator=(
+    Root&& other) noexcept {
+  if (this != &other) {
+    close_fd(fd);
+    fd = other.fd;
+    other.fd = -1;
+  }
+  return *this;
+}
+
+std::unique_ptr<GsiGuestFileAccess> GsiGuestFileAccess::create(
+    GsiGuestMountNamespace guest_namespace,
+    const std::vector<GsiGuestPartitionRoot>& partition_roots,
+    std::string& error) {
+  if (partition_roots.size() != guest_namespace.partition_count()) {
+    error = "Partition root descriptor count does not match the mount namespace";
+    return nullptr;
+  }
+
+  auto result = std::make_unique<GsiGuestFileAccess>();
+  result->namespace_ = std::move(guest_namespace);
+  for (const auto& root : partition_roots) {
+    if (root.directory_fd < 0 ||
+        !result->namespace_.contains_partition(root.partition_name)) {
+      error = "Partition root descriptor is invalid or not mounted";
+      return nullptr;
+    }
+    if (result->roots_.find(root.partition_name) != result->roots_.end()) {
+      error = "Duplicate partition root descriptor";
+      return nullptr;
+    }
+
+    const int duplicate = duplicate_cloexec(root.directory_fd);
+    if (duplicate < 0) {
+      error = "Unable to duplicate partition root descriptor";
+      return nullptr;
+    }
+    struct stat metadata {};
+    if (::fstat(duplicate, &metadata) != 0 || !S_ISDIR(metadata.st_mode)) {
+      const int saved_errno = errno;
+      int descriptor = duplicate;
+      close_fd(descriptor);
+      errno = saved_errno;
+      error = "Partition root descriptor is not a directory";
+      return nullptr;
+    }
+    result->roots_.emplace(root.partition_name, Root(duplicate));
+  }
+
+  for (const auto& root : result->namespace_.partition_count() == 0
+                              ? std::vector<GsiGuestPartitionRoot>{}
+                              : partition_roots) {
+    if (!result->roots_.contains(root.partition_name)) {
+      error = "A mounted partition has no root descriptor";
+      return nullptr;
+    }
+  }
+  error.clear();
+  return result;
+}
+
+std::unique_ptr<GsiGuestFileHandle> GsiGuestFileAccess::open_read_only(
+    std::string_view guest_absolute_path, std::string& error) const {
+  const auto resolved = namespace_.resolve(guest_absolute_path, error);
+  if (!resolved) return nullptr;
+
+  const auto root = roots_.find(resolved->partition_name);
+  if (root == roots_.end() || root->second.fd < 0) {
+    error = "Guest partition root descriptor is unavailable";
+    return nullptr;
+  }
+
+  std::vector<std::string_view> components;
+  if (!split_relative_path(resolved->relative_path, components, error)) {
+    return nullptr;
+  }
+
+  int current = duplicate_cloexec(root->second.fd);
+  if (current < 0) {
+    error = "Unable to duplicate guest partition root";
+    return nullptr;
+  }
+
+  for (std::size_t index = 0; index < components.size(); ++index) {
+    const bool final_component = index + 1 == components.size();
+    const std::string component(components[index]);
+    const int flags = O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK |
+                      (final_component ? 0 : O_DIRECTORY);
+    const int next = ::openat(current, component.c_str(), flags);
+    const int open_error = errno;
+    close_fd(current);
+    if (next < 0) {
+      errno = open_error;
+      error = open_error == ELOOP
+                  ? "Guest file path contains a symbolic link"
+                  : "Unable to open guest file beneath its partition root";
+      return nullptr;
+    }
+    current = next;
+  }
+
+  struct stat metadata {};
+  if (::fstat(current, &metadata) != 0 || !S_ISREG(metadata.st_mode)) {
+    close_fd(current);
+    error = "Guest file target is not a regular file";
+    return nullptr;
+  }
+  if (metadata.st_size < 0) {
+    close_fd(current);
+    error = "Guest file has a negative size";
+    return nullptr;
+  }
+
+  error.clear();
+  return std::make_unique<GsiGuestFileHandle>(
+      current, static_cast<std::uint64_t>(metadata.st_size));
+}
+
+std::size_t GsiGuestFileAccess::partition_count() const noexcept {
+  return roots_.size();
+}
+
+}  // namespace zerodroid::gsi
