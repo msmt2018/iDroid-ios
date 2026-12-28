@@ -92,6 +92,10 @@ GsiPartitionImportResult GsiPartitionImportExecution::execute(
       return failure("A validated GSI import plan is required",
                      GsiPartitionImportPhase::kFailed);
     }
+    if (plan->descriptor().container_format != ContainerFormat::kRawImage) {
+      return failure("This execution path accepts raw partition images only; ZIP and sparse inputs require their container decoders",
+                     GsiPartitionImportPhase::kFailed);
+    }
     if (inputs.empty() ||
         inputs.size() != plan->partition_digests().size()) {
       return failure("Input partition count does not match the validated plan",
