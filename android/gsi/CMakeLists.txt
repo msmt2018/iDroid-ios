@@ -26,6 +26,7 @@ add_library(zerodroid_gsi_contract STATIC
   src/ext4_reader.cpp
   src/crc32c.cpp
   src/sparse_image.cpp
+  src/sparse_image_stream.cpp
   src/zip_archive.cpp
   src/zlib_raw_deflate_decoder.cpp
   src/gsi_importer.cpp
@@ -230,6 +231,17 @@ if(BUILD_TESTING)
   target_compile_options(filesystem_image_corruption_test
     PRIVATE -Wall -Wextra -Wpedantic -Werror
   )
+
+  add_executable(sparse_image_stream_test
+    tests/sparse_image_stream_test.cpp
+  )
+  target_link_libraries(sparse_image_stream_test
+    PRIVATE zerodroid_gsi_contract
+  )
+  target_compile_options(sparse_image_stream_test
+    PRIVATE -Wall -Wextra -Wpedantic -Werror
+  )
+  add_test(NAME sparse_image_stream_test COMMAND sparse_image_stream_test)
 
   add_executable(sparse_image_test
     tests/sparse_image_test.cpp
