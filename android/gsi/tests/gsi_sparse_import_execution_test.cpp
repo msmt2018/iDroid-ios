@@ -87,10 +87,11 @@ std::uint32_t crc32(std::span<const std::uint8_t> b) {
 }
 std::vector<std::uint8_t> sparse(const std::vector<std::uint8_t>& raw) {
   const auto crc = crc32(raw);
+  const auto block_count = static_cast<std::uint32_t>(raw.size() / 4096U);
   std::vector<std::uint8_t> b;
   put32(b, 0xed26ff3aU); put16(b, 1); put16(b, 0); put16(b, 28); put16(b, 12);
-  put32(b, 4096); put32(b, 4); put32(b, 1); put32(b, crc);
-  put16(b, 0xcac1); put16(b, 0); put32(b, 4); put32(b, 12 + static_cast<std::uint32_t>(raw.size()));
+  put32(b, 4096); put32(b, block_count); put32(b, 1); put32(b, crc);
+  put16(b, 0xcac1); put16(b, 0); put32(b, block_count); put32(b, 12 + static_cast<std::uint32_t>(raw.size()));
   b.insert(b.end(), raw.begin(), raw.end());
   return b;
 }
