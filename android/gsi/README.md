@@ -293,6 +293,28 @@ These values describe the host-mounted filesystem view supplied by the
 platform adapter. They are not yet Android guest UID/GID translation,
 capability, ACL, SELinux, inode-generation, or mount-namespace semantics.
 
+
+
+## Guest process file descriptor table
+
+`GsiGuestProcessFdTable` provides a process-scoped descriptor namespace over
+the read-only VFS. It allocates descriptors from a configurable minimum,
+supports read-only open, sequential read, positional read, seek, close,
+duplicate, duplicate-to, close-on-exec, and close-all. Duplicated descriptors
+share one open-file description and therefore share the sequential file offset;
+`pread` does not mutate that offset. Descriptor-table operations are protected
+by a table mutex, while each open-file description has its own offset mutex.
+File handles are reference-counted so a concurrent read that has already
+looked up a descriptor can finish safely after another thread closes that
+descriptor.
+
+This is a userspace contract layer, not yet a complete Linux syscall ABI.
+It does not implement writable opens, pipes, sockets, device nodes, poll/epoll,
+fcntl flags beyond close-on-exec, fork inheritance, exec image replacement,
+or per-process resource limits. The caller must invoke `close_on_exec` at the
+exec transition and `close_all` at process teardown. The table's VFS must
+outlive the table.
+
 ## Mount resource lifetime and deferred cleanup
 
 The mount coordinator retains the image set, each block-device adapter, and each
