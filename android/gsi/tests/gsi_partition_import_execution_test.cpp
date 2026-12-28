@@ -243,6 +243,20 @@ void test_callback_exception_rolls_back_whole_set() {
   assert(!result.success && storage.rolled_back && !storage.committed);
 }
 
+void test_rejects_non_raw_container_before_transaction() {
+  MemoryImage system(0x11), vendor(0x22);
+  Metadata metadata;
+  const auto raw_plan = make_plan(system, vendor, metadata);
+  auto mutable_request = GsiImportPlanRequest{};
+  (void)raw_plan;
+  Storage storage;
+  GsiPartitionImportOptions options;
+  options.maximum_total_bytes = 0;
+  const auto result = GsiPartitionImportExecution{}.execute(
+      raw_plan, inputs(system, vendor), storage, options);
+  assert(!result.success && storage.begin_count == 0);
+}
+
 void test_rejects_missing_partition_before_transaction() {
   MemoryImage system(0x11), vendor(0x22);
   Metadata metadata;
@@ -263,5 +277,6 @@ int main() {
   test_atomic_commit_failure_rolls_back_whole_set();
   test_callback_exception_rolls_back_whole_set();
   test_rejects_missing_partition_before_transaction();
+  test_rejects_non_raw_container_before_transaction();
   return 0;
 }
