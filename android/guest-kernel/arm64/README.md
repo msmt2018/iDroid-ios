@@ -1,19 +1,27 @@
 # ARM64 Guest ELF loading
 
-This target implements the bounded parsing stage for native ARM64 Guest ELF
-images. It accepts little-endian ELF64 AArch64 ET_EXEC and ET_DYN images and
-produces a load plan containing PT_LOAD ranges, entry point, an optional
-PT_INTERP path, and the runtime address of the program-header table when that
-address is explicitly described by PT_PHDR or can be derived from a PT_LOAD
-file-to-memory mapping. The address-availability flag distinguishes a valid
-address of zero from an unavailable mapping.
+This target implements bounded ARM64 ELF parsing, page-level load planning, and
+a host-independent guest address-space execution contract.
 
-The parser validates ELF identity and machine type, program-header table
-bounds, segment file/memory sizes, alignment congruence, arithmetic overflow,
-virtual-range overlap, executable entry-point coverage, writable-executable
-segments, interpreter string termination, and caller-configured memory limits.
-Program-header table derivation is performed only when the complete table is
-contained in a file-backed PT_LOAD range.
+The ELF parser accepts little-endian ELF64 AArch64 ET_EXEC and ET_DYN images.
+It validates ELF identity, program-header bounds, segment sizes and alignment,
+address overflow, virtual-range overlap, executable entry-point coverage,
+writable-executable segments, interpreter strings, and configured memory
+limits. It derives the program-header runtime address only when the complete
+table is contained in a file-backed PT_LOAD range.
+
+The load-map builder applies a caller-selected ET_DYN load bias and produces
+page mappings, effective page permissions, and exact BSS zero-fill ranges. It
+rejects overlapping segment memory ranges, incompatible shared-page file
+backing, W+X page permissions, address overflow, and configured span/page
+limits.
+
+The guest address-space layer provides exact page-aligned reservations and a
+backend contract for page mapping, zeroing, protection, and unmapping. Mapping
+is transactional: a failed page map or BSS zero operation unmaps all pages
+mapped by that load attempt. Reservations are move-only RAII objects and
+release their pages and address ranges on close or destruction. No Darwin/XNU
+or Linux host memory API is embedded in this layer.
 
 Build and run the focused tests:
 
@@ -23,10 +31,9 @@ cmake --build build/guest-arm64 --parallel
 ctest --test-dir build/guest-arm64 --output-on-failure
 ```
 
-This is not yet an executable loader. It does not allocate or map guest virtual
-memory, zero BSS pages, apply relocations, resolve the interpreter, build the
-initial stack or auxiliary vector, establish Bionic linker namespaces, or
-transfer control to an ARM64 entry point. A successful parse is not evidence
-that a guest process or Android init can run. Execution requires a separate
-backend with an explicit, platform-supported syscall interception strategy;
-the host Darwin/XNU syscall table remains untouched.
+This is not yet a complete executable loader. The platform backend still needs
+to be implemented and selected. PT_INTERP loading, dynamic relocations, TLS,
+initial stack and auxiliary vector construction, Bionic linker namespaces,
+process/thread setup, syscall mediation, and transfer of control to an ARM64
+entry point remain separate stages. A successful parse, map plan, or fake
+backend test is not evidence that Android init or a complete GSI can run.

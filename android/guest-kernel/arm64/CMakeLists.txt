@@ -10,6 +10,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(zerodroid_guest_arm64 STATIC
   src/arm64_elf_loader.cpp
   src/arm64_elf_load_map.cpp
+  src/arm64_guest_address_space.cpp
 )
 
 target_include_directories(zerodroid_guest_arm64
@@ -32,4 +33,9 @@ if(BUILD_TESTING)
   target_link_libraries(arm64_elf_load_map_test PRIVATE zerodroid_guest_arm64)
   target_compile_options(arm64_elf_load_map_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
   add_test(NAME arm64_elf_load_map_test COMMAND arm64_elf_load_map_test)
+
+  add_executable(arm64_guest_address_space_test tests/arm64_guest_address_space_test.cpp)
+  target_link_libraries(arm64_guest_address_space_test PRIVATE zerodroid_guest_arm64)
+  target_compile_options(arm64_guest_address_space_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME arm64_guest_address_space_test COMMAND arm64_guest_address_space_test)
 endif()
