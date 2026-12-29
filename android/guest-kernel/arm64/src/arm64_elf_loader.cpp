@@ -118,6 +118,7 @@ std::optional<Arm64ElfLoadPlan> Arm64ElfLoader::parse(
       if (explicit_phdr ||
           program.p_offset != header.e_phoff ||
           program.p_filesz < program_header_bytes ||
+          program.p_filesz > program.p_memsz ||
           program.p_memsz < program_header_bytes ||
           !range_fits(program.p_offset, program.p_filesz, image.size()) ||
           !add_fits(program.p_vaddr, program.p_memsz, phdr_memory_end)) {
