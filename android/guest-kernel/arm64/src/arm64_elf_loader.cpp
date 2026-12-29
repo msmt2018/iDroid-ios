@@ -3,8 +3,8 @@
 #include "zerodroid/guest/arm64/arm64_elf_loader.h"
 
 #include <algorithm>
-#include <elf.h>
 #include <cstring>
+#include <elf.h>
 #include <limits>
 
 namespace zerodroid::guest::arm64 {
@@ -30,6 +30,13 @@ bool contains(std::uint64_t start, std::uint64_t end,
               std::uint64_t value) noexcept {
   return value >= start && value < end;
 }
+
+struct ExplicitProgramHeader final {
+  std::uint64_t file_offset = 0;
+  std::uint64_t virtual_address = 0;
+  std::uint64_t file_size = 0;
+  std::uint64_t memory_size = 0;
+};
 
 }  // namespace
 
@@ -97,7 +104,7 @@ std::optional<Arm64ElfLoadPlan> Arm64ElfLoader::parse(
   std::uint64_t maximum_address = 0;
   bool entry_is_executable = false;
   bool saw_interpreter = false;
-  bool saw_program_header = false;
+  std::optional<ExplicitProgramHeader> explicit_phdr;
 
   for (std::uint16_t index = 0; index < header.e_phnum; ++index) {
     const std::uint64_t offset =
@@ -107,16 +114,18 @@ std::optional<Arm64ElfLoadPlan> Arm64ElfLoader::parse(
                 sizeof(program));
 
     if (program.p_type == PT_PHDR) {
-      std::uint64_t phdr_end = 0;
-      if (saw_program_header || program.p_filesz < program_header_bytes ||
+      std::uint64_t phdr_memory_end = 0;
+      if (explicit_phdr ||
+          program.p_offset != header.e_phoff ||
+          program.p_filesz < program_header_bytes ||
           program.p_memsz < program_header_bytes ||
-          !add_fits(program.p_vaddr, program_header_bytes, phdr_end)) {
-        error = "Guest ELF PT_PHDR segment is duplicated or invalid";
+          !range_fits(program.p_offset, program.p_filesz, image.size()) ||
+          !add_fits(program.p_vaddr, program.p_memsz, phdr_memory_end)) {
+        error = "Guest ELF PT_PHDR segment has invalid file or memory bounds";
         return std::nullopt;
       }
-      plan.program_header_address = program.p_vaddr;
-      plan.has_program_header_address = true;
-      saw_program_header = true;
+      explicit_phdr = ExplicitProgramHeader{
+          program.p_offset, program.p_vaddr, program.p_filesz, program.p_memsz};
       continue;
     }
     if (program.p_type == PT_INTERP) {
@@ -213,7 +222,42 @@ std::optional<Arm64ElfLoadPlan> Arm64ElfLoader::parse(
     }
   }
 
-  if (!plan.has_program_header_address) {
+  if (explicit_phdr) {
+    bool mapped = false;
+    for (const auto& segment : plan.load_segments) {
+      if (explicit_phdr->file_offset < segment.file_offset) continue;
+      const std::uint64_t relative_offset =
+          explicit_phdr->file_offset - segment.file_offset;
+      std::uint64_t expected_address = 0;
+      std::uint64_t mapped_memory_end = 0;
+      std::uint64_t phdr_memory_end = 0;
+      if (!add_fits(segment.virtual_address, relative_offset,
+                    expected_address) ||
+          !add_fits(segment.virtual_address, segment.memory_size,
+                    mapped_memory_end) ||
+          !add_fits(explicit_phdr->virtual_address,
+                    explicit_phdr->memory_size, phdr_memory_end)) {
+        continue;
+      }
+      const bool file_backed =
+          range_fits(relative_offset, explicit_phdr->file_size,
+                     segment.file_size);
+      const bool memory_backed =
+          explicit_phdr->virtual_address >= segment.virtual_address &&
+          phdr_memory_end <= mapped_memory_end;
+      if (file_backed && memory_backed &&
+          expected_address == explicit_phdr->virtual_address) {
+        mapped = true;
+        break;
+      }
+    }
+    if (!mapped) {
+      error = "Guest ELF PT_PHDR is not consistently covered by a PT_LOAD mapping";
+      return std::nullopt;
+    }
+    plan.program_header_address = explicit_phdr->virtual_address;
+    plan.has_program_header_address = true;
+  } else {
     for (const auto& segment : plan.load_segments) {
       if (header.e_phoff < segment.file_offset) continue;
       const std::uint64_t relative_offset = header.e_phoff - segment.file_offset;
