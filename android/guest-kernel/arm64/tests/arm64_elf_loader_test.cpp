@@ -77,16 +77,24 @@ void test_basic_exec_and_unmapped_phdr() {
 void test_phdr_address_is_derived_from_load_segment() {
   auto image = make_elf();
   image.resize(kData + sizeof(Elf64_Phdr));
-  auto h = header_of(image);
-  h.e_phoff = kData;
-  put_header(image, h);
-  auto p = program_of(image);
-  p.p_filesz = sizeof(Elf64_Phdr);
-  p.p_memsz = sizeof(Elf64_Phdr) + 16;
-  put_program(image, p);
+
+  auto header = header_of(image);
+  header.e_phoff = kData;
+  put_header(image, header);
+
+  auto load = program_of(image);
+  load.p_filesz = sizeof(Elf64_Phdr);
+  load.p_memsz = sizeof(Elf64_Phdr) + 16;
+  put_program(image, load);
+
+  // e_phoff now points at kData, so place the actual table there as well.
+  // The PT_LOAD maps that exact file range at virtual address 0x400000.
+  std::memcpy(image.data() + kData, image.data() + kPhoff, sizeof(Elf64_Phdr));
+
   std::string error;
   const auto plan = Arm64ElfLoader::parse(image, error);
-  assert(plan && plan->has_program_header_address);
+  assert(plan && error.empty());
+  assert(plan->has_program_header_address);
   assert(plan->program_header_address == 0x400000);
 }
 
