@@ -99,8 +99,10 @@ std::optional<Arm64ElfLoadMap> Arm64ElfLoadMapBuilder::build(
 
   for (const auto& segment : elf.load_segments) {
     if (segment.memory_size == 0 || segment.file_size > segment.memory_size ||
-        (segment.alignment > 1 && !is_power_of_two(segment.alignment))) {
-      error = "ELF load segment has invalid size or alignment";
+        (segment.alignment > 1 && !is_power_of_two(segment.alignment)) ||
+        segment.file_size >
+            std::numeric_limits<std::uint64_t>::max() - segment.file_offset) {
+      error = "ELF load segment has invalid size, alignment, or file range";
       return std::nullopt;
     }
     required_bias_alignment =
@@ -112,11 +114,9 @@ std::optional<Arm64ElfLoadMap> Arm64ElfLoadMapBuilder::build(
 
     std::uint64_t guest_start = 0;
     std::uint64_t guest_end = 0;
-    std::uint64_t file_end_offset = 0;
     if (!add_fits(segment.virtual_address, config.load_bias, guest_start) ||
-        !add_fits(guest_start, segment.memory_size, guest_end) ||
-        !add_fits(segment.file_offset, segment.file_size, file_end_offset)) {
-      error = "ELF segment address or file range overflows";
+        !add_fits(guest_start, segment.memory_size, guest_end)) {
+      error = "ELF segment address overflows after applying load bias";
       return std::nullopt;
     }
     if (guest_start < config.minimum_guest_address ||
