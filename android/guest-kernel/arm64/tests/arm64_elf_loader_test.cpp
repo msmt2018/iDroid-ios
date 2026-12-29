@@ -44,6 +44,44 @@ std::vector<std::byte> make_elf(std::uint16_t type = ET_EXEC) {
   return image;
 }
 
+std::vector<std::byte> make_explicit_phdr_elf() {
+  constexpr std::uint64_t kBase = 0x400000;
+  std::vector<std::byte> image(kData);
+  Elf64_Ehdr h{};
+  std::memcpy(h.e_ident, ELFMAG, SELFMAG);
+  h.e_ident[EI_CLASS] = ELFCLASS64;
+  h.e_ident[EI_DATA] = ELFDATA2LSB;
+  h.e_ident[EI_VERSION] = EV_CURRENT;
+  h.e_type = ET_EXEC;
+  h.e_machine = EM_AARCH64;
+  h.e_version = EV_CURRENT;
+  h.e_entry = kBase + 0x100;
+  h.e_phoff = kPhoff;
+  h.e_ehsize = sizeof(h);
+  h.e_phentsize = sizeof(Elf64_Phdr);
+  h.e_phnum = 2;
+  std::memcpy(image.data(), &h, sizeof(h));
+
+  Elf64_Phdr load{};
+  load.p_type = PT_LOAD;
+  load.p_flags = PF_R | PF_X;
+  load.p_offset = 0;
+  load.p_vaddr = kBase;
+  load.p_filesz = image.size();
+  load.p_memsz = image.size();
+  load.p_align = kData;
+  std::memcpy(image.data() + kPhoff, &load, sizeof(load));
+
+  Elf64_Phdr phdr{};
+  phdr.p_type = PT_PHDR;
+  phdr.p_offset = kPhoff;
+  phdr.p_vaddr = kBase + kPhoff;
+  phdr.p_filesz = 2 * sizeof(Elf64_Phdr);
+  phdr.p_memsz = 2 * sizeof(Elf64_Phdr);
+  std::memcpy(image.data() + kPhoff + sizeof(load), &phdr, sizeof(phdr));
+  return image;
+}
+
 Elf64_Ehdr header_of(const std::vector<std::byte>& image) {
   Elf64_Ehdr h{};
   std::memcpy(&h, image.data(), sizeof(h));
@@ -86,9 +124,6 @@ void test_phdr_address_is_derived_from_load_segment() {
   load.p_filesz = sizeof(Elf64_Phdr);
   load.p_memsz = sizeof(Elf64_Phdr) + 16;
   put_program(image, load);
-
-  // e_phoff now points at kData, so place the actual table there as well.
-  // The PT_LOAD maps that exact file range at virtual address 0x400000.
   std::memcpy(image.data() + kData, image.data() + kPhoff, sizeof(Elf64_Phdr));
 
   std::string error;
@@ -96,6 +131,33 @@ void test_phdr_address_is_derived_from_load_segment() {
   assert(plan && error.empty());
   assert(plan->has_program_header_address);
   assert(plan->program_header_address == 0x400000);
+}
+
+void test_explicit_phdr_mapping_validation() {
+  auto image = make_explicit_phdr_elf();
+  std::string error;
+  auto plan = Arm64ElfLoader::parse(image, error);
+  assert(plan && error.empty());
+  assert(plan->has_program_header_address);
+  assert(plan->program_header_address == 0x400000 + kPhoff);
+
+  auto malformed = make_explicit_phdr_elf();
+  auto phdr = program_of(malformed, 1);
+  phdr.p_vaddr += 8;
+  put_program(malformed, phdr, 1);
+  assert(!Arm64ElfLoader::parse(malformed, error));
+
+  malformed = make_explicit_phdr_elf();
+  phdr = program_of(malformed, 1);
+  phdr.p_offset += 1;
+  put_program(malformed, phdr, 1);
+  assert(!Arm64ElfLoader::parse(malformed, error));
+
+  malformed = make_explicit_phdr_elf();
+  auto load = program_of(malformed);
+  load.p_filesz = sizeof(Elf64_Ehdr);
+  put_program(malformed, load);
+  assert(!Arm64ElfLoader::parse(malformed, error));
 }
 
 void test_pie_and_rejections() {
@@ -192,6 +254,7 @@ void test_invalid_headers_and_limits() {
 int main() {
   test_basic_exec_and_unmapped_phdr();
   test_phdr_address_is_derived_from_load_segment();
+  test_explicit_phdr_mapping_validation();
   test_pie_and_rejections();
   test_memory_limits_and_overlap();
   test_interpreter_path_validation();
