@@ -11,6 +11,14 @@
 namespace zerodroid::guest::arm64 {
 namespace {
 
+constexpr std::uint8_t kRead =
+    static_cast<std::uint8_t>(Arm64GuestPagePermission::kRead);
+constexpr std::uint8_t kWrite =
+    static_cast<std::uint8_t>(Arm64GuestPagePermission::kWrite);
+constexpr std::uint8_t kExecute =
+    static_cast<std::uint8_t>(Arm64GuestPagePermission::kExecute);
+constexpr std::uint8_t kKnownPermissions = kRead | kWrite | kExecute;
+
 bool is_power_of_two(std::uint64_t value) noexcept {
   return value != 0 && (value & (value - 1U)) == 0;
 }
@@ -26,11 +34,12 @@ std::uint8_t permission_bits(Arm64GuestPagePermission permissions) noexcept {
   return static_cast<std::uint8_t>(permissions);
 }
 
+bool is_valid_permissions(Arm64GuestPagePermission permissions) noexcept {
+  const std::uint8_t bits = permission_bits(permissions);
+  return (bits & static_cast<std::uint8_t>(~kKnownPermissions)) == 0U;
+}
+
 bool is_wx(Arm64GuestPagePermission permissions) noexcept {
-  constexpr std::uint8_t kWrite =
-      static_cast<std::uint8_t>(Arm64GuestPagePermission::kWrite);
-  constexpr std::uint8_t kExecute =
-      static_cast<std::uint8_t>(Arm64GuestPagePermission::kExecute);
   const std::uint8_t bits = permission_bits(permissions);
   return (bits & (kWrite | kExecute)) == (kWrite | kExecute);
 }
@@ -107,18 +116,30 @@ bool Arm64GuestAddressSpace::Reservation::load(
 
   std::uint64_t previous_page = 0;
   bool first_page = true;
+  bool entry_is_executable = false;
   for (const auto& page : load_map.pages) {
     std::uint64_t page_end = 0;
     if ((page.guest_address & (state_->config.page_size - 1U)) != 0U ||
         !add_fits(page.guest_address, state_->config.page_size, page_end) ||
         page.guest_address < address_ || page_end > reservation_end ||
         (!first_page && page.guest_address <= previous_page) ||
-        is_wx(page.permissions)) {
-      error = "ELF page mapping is unaligned, out of range, unordered, or W+X";
+        !is_valid_permissions(page.permissions) || is_wx(page.permissions) ||
+        (page.file_offset &&
+         ((*page.file_offset & (state_->config.page_size - 1U)) != 0U))) {
+      error = "ELF page mapping is invalid, unaligned, out of range, or W+X";
       return false;
+    }
+    if (load_map.entry_point >= page.guest_address &&
+        load_map.entry_point < page_end &&
+        (permission_bits(page.permissions) & kExecute) != 0U) {
+      entry_is_executable = true;
     }
     first_page = false;
     previous_page = page.guest_address;
+  }
+  if (!entry_is_executable) {
+    error = "ELF entry point is not covered by an executable mapped page";
+    return false;
   }
 
   for (const auto& zero_fill : load_map.zero_fills) {
@@ -128,6 +149,30 @@ bool Arm64GuestAddressSpace::Reservation::load(
         zero_fill.guest_address < address_ || zero_end > reservation_end) {
       error = "ELF zero-fill range is invalid or outside its reservation";
       return false;
+    }
+    const std::uint64_t first_page_address =
+        zero_fill.guest_address & ~(state_->config.page_size - 1U);
+    if (zero_end > std::numeric_limits<std::uint64_t>::max() -
+                       (state_->config.page_size - 1U)) {
+      error = "ELF zero-fill page range overflows";
+      return false;
+    }
+    const std::uint64_t rounded_zero_end =
+        (zero_end + state_->config.page_size - 1U) &
+        ~(state_->config.page_size - 1U);
+    for (std::uint64_t page_address = first_page_address;
+         page_address < rounded_zero_end;
+         page_address += state_->config.page_size) {
+      const auto page = std::lower_bound(
+          load_map.pages.begin(), load_map.pages.end(), page_address,
+          [](const Arm64ElfPageMapping& candidate, std::uint64_t address) {
+            return candidate.guest_address < address;
+          });
+      if (page == load_map.pages.end() ||
+          page->guest_address != page_address) {
+        error = "ELF zero-fill range crosses an unmapped page";
+        return false;
+      }
     }
   }
 
@@ -161,7 +206,8 @@ bool Arm64GuestAddressSpace::Reservation::protect(
     std::uint64_t guest_address, std::uint64_t size,
     Arm64GuestPagePermission permissions, std::string& error) {
   error.clear();
-  if (!state_ || !loaded_ || size == 0 || is_wx(permissions) ||
+  if (!state_ || !loaded_ || size == 0 ||
+      !is_valid_permissions(permissions) || is_wx(permissions) ||
       (guest_address & (state_->config.page_size - 1U)) != 0U ||
       (size & (state_->config.page_size - 1U)) != 0U) {
     error = "Guest protection request is invalid";
@@ -177,14 +223,20 @@ bool Arm64GuestAddressSpace::Reservation::protect(
     return false;
   }
 
+  const std::uint64_t page_count = size / state_->config.page_size;
+  if (page_count > std::numeric_limits<std::size_t>::max()) {
+    error = "Guest protection page count exceeds host container limits";
+    return false;
+  }
   std::vector<std::size_t> changed;
+  changed.reserve(static_cast<std::size_t>(page_count));
   for (std::uint64_t page_address = guest_address; page_address < end;) {
-    auto iterator = std::find_if(
-        mapped_pages_.begin(), mapped_pages_.end(),
-        [page_address](const MappedPage& page) {
-          return page.address == page_address;
+    auto iterator = std::lower_bound(
+        mapped_pages_.begin(), mapped_pages_.end(), page_address,
+        [](const MappedPage& page, std::uint64_t address) {
+          return page.address < address;
         });
-    if (iterator == mapped_pages_.end()) {
+    if (iterator == mapped_pages_.end() || iterator->address != page_address) {
       error = "Guest protection range contains an unmapped page";
       break;
     }

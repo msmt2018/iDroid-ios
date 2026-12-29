@@ -4,6 +4,7 @@
 
 #include "zerodroid/guest/arm64/arm64_elf_load_map.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <memory>
