@@ -177,15 +177,18 @@ bool Arm64GuestAddressSpace::Reservation::load(
   }
 
   mapped_pages_.reserve(load_map.pages.size());
+  const auto staging_permissions =
+      Arm64GuestPagePermission::kRead | Arm64GuestPagePermission::kWrite;
   for (const auto& page : load_map.pages) {
     if (!state_->backend->map_page(
             page.guest_address, state_->config.page_size, page.file_offset,
-            page.permissions, error)) {
+            staging_permissions, error)) {
       rollback_mappings();
-      if (error.empty()) error = "Guest backend failed to map an ELF page";
+      if (error.empty()) error = "Guest backend failed to map an ELF staging page";
       return false;
     }
-    mapped_pages_.push_back(MappedPage{page.guest_address, page.permissions});
+    mapped_pages_.push_back(
+        MappedPage{page.guest_address, staging_permissions});
   }
 
   for (const auto& zero_fill : load_map.zero_fills) {
@@ -195,6 +198,19 @@ bool Arm64GuestAddressSpace::Reservation::load(
       if (error.empty()) error = "Guest backend failed to zero an ELF range";
       return false;
     }
+  }
+
+  for (std::size_t index = 0; index < load_map.pages.size(); ++index) {
+    const auto& page = load_map.pages[index];
+    if (page.permissions == staging_permissions) continue;
+    if (!state_->backend->protect_page(page.guest_address,
+                                       state_->config.page_size,
+                                       page.permissions, error)) {
+      rollback_mappings();
+      if (error.empty()) error = "Guest backend failed to apply final ELF permissions";
+      return false;
+    }
+    mapped_pages_[index].permissions = page.permissions;
   }
 
   loaded_ = true;

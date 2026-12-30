@@ -76,7 +76,7 @@ class FakeMemoryBackend final : public Arm64GuestMemoryBackend {
 Arm64ElfLoadMap make_load_map() {
   Arm64ElfLoadMap map;
   map.page_size = 4096;
-  map.entry_point = 0x401000;
+  map.entry_point = 0x400100;
   map.pages = {
       {0x400000, 0x1000, Arm64GuestPagePermission::kRead |
                              Arm64GuestPagePermission::kExecute},
