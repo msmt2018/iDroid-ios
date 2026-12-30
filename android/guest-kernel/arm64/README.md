@@ -16,9 +16,9 @@ rejects overlapping segment memory ranges, incompatible shared-page file
 backing, W+X page permissions, address overflow, and configured span/page
 limits.
 
-The image layer creates an immutable, bounded in-memory snapshot and exposes checked exact reads. It currently copies the supplied bytes; it is not yet a file-backed or streaming GSI image source, so callers must enforce an appropriate image-size budget before copying.
+The image layer creates an immutable, bounded in-memory snapshot and exposes checked exact reads. `Arm64ElfImage::copy_of` copies the caller-provided byte span and enforces a configurable maximum image size. It currently copies the supplied bytes; it is not yet a file-backed or streaming GSI image source, so callers must enforce an appropriate image-size budget before copying.
 
-The load transaction coordinates parsing, page-map planning, exact address reservation, page mapping, BSS initialization, and final permissions. Any failure releases the reservation and mapped pages; a successful transaction retains the reservation until explicit close or destruction.
+`Arm64ElfLoadTransaction` is single-use: it transitions from idle through parsed, planned, reserved, and loaded, or to failed. Explicit `close()` releases the loaded reservation and moves it to closed. A failed transaction is terminal and must be replaced rather than retried. The load transaction coordinates parsing, page-map planning, exact address reservation, page mapping, BSS initialization, and final permissions. Any failure releases the reservation and mapped pages; a successful transaction retains the reservation until explicit close or destruction.
 
 The guest address-space layer provides exact page-aligned reservations and a
 backend contract for page mapping, zeroing, protection, and unmapping. Mapping
