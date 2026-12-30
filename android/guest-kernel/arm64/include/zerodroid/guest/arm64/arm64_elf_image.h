@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -20,7 +21,7 @@ class Arm64ElfImage final {
   [[nodiscard]] std::uint64_t size() const noexcept;
   [[nodiscard]] bool read_exact(std::uint64_t offset,
                                 std::span<std::byte> destination,
-                                std::string& error) const noexcept;
+                                std::string& error) const;
   [[nodiscard]] std::span<const std::byte> bytes() const noexcept;
   [[nodiscard]] bool empty() const noexcept;
 

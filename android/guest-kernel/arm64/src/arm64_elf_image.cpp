@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <new>
 #include <utility>
 
 namespace zerodroid::guest::arm64 {
@@ -38,7 +39,7 @@ std::uint64_t Arm64ElfImage::size() const noexcept {
 
 bool Arm64ElfImage::read_exact(
     std::uint64_t offset, std::span<std::byte> destination,
-    std::string& error) const noexcept {
+    std::string& error) const {
   error.clear();
   if (!storage_ || offset > storage_->size() ||
       destination.size() > storage_->size() -
