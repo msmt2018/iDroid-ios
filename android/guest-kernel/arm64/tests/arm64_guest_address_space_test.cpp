@@ -161,7 +161,6 @@ void test_mapping_failure_rolls_back() {
 
 void test_protection_failure_rolls_back_prior_pages() {
   auto backend = std::make_shared<FakeMemoryBackend>();
-  backend->fail_protect_address = 0x401000;
   Arm64GuestAddressSpace::Config config;
   config.minimum_address = 0x400000;
   config.maximum_address = 0x410000;
@@ -171,6 +170,7 @@ void test_protection_failure_rolls_back_prior_pages() {
   auto reservation = space.reserve_exact(0x400000, 0x2000, error);
   assert(reservation && error.empty());
   assert(reservation->load(make_load_map(), error));
+  backend->fail_protect_address = 0x401000;
   assert(!reservation->protect(0x400000, 0x2000,
                                Arm64GuestPagePermission::kRead, error));
   assert(static_cast<std::uint8_t>(backend->mapped[0].permissions) ==
